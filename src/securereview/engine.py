@@ -9,9 +9,12 @@ import ast
 import io
 import os
 import re
+import time
 import tokenize
 import warnings
-from collections.abc import Iterator
+from collections import defaultdict
+from collections.abc import Iterable, Iterator
+from dataclasses import replace
 from pathlib import Path, PurePath
 
 from .flow import FlowAnalyzer
@@ -22,11 +25,20 @@ from .rules import ALL_RULES, Context
 SKIPPED_DIRECTORIES = {
     ".git", ".hg", ".svn", ".tox", ".nox", ".venv", "venv", "env", "__pycache__",
     "node_modules", "site-packages", "build", "dist", ".eggs", ".mypy_cache",
-    ".pytest_cache", ".ruff_cache",
+    ".pytest_cache", ".ruff_cache", "__MACOSX",
 }  # fmt: skip
+PYTHON_SUFFIXES = (".py", ".pyw")
 MAX_FILE_BYTES = 1_000_000
+# Uploaded code can be written to keep the scanner busy, so the work per file is limited.
+MAX_CPU_SECONDS = 20
+MAX_FINDINGS = 1000
 MAX_SNIPPET_LINES = 5
+MAX_SNIPPET_WIDTH = 300
 SUPPRESSION = re.compile(r"#\s*securereview:\s*ignore(?:\[([\w\s,]*)\])?", re.IGNORECASE)
+
+
+class TooSlow(Exception):
+    pass
 
 
 def scan_path(path: str | Path) -> ScanResult:
@@ -38,16 +50,39 @@ def scan_path(path: str | Path) -> ScanResult:
     for file in _python_files(root):
         name = file.as_posix()
         try:
-            if file.stat().st_size > MAX_FILE_BYTES:
-                result.errors.append(ScanError(name, "file is larger than 1 MB"))
-                continue
-            with tokenize.open(file) as handle:  # honours `# -*- coding -*-`
-                source = handle.read()
-        except (OSError, SyntaxError, UnicodeDecodeError) as error:
+            with file.open("rb") as handle:
+                content = handle.read(MAX_FILE_BYTES + 1)
+        except OSError as error:
             result.errors.append(ScanError(name, f"cannot read file: {error}"))
             continue
-        result.extend(scan_source(source, name))
+        result.extend(scan_bytes(content, name))
     return result
+
+
+def scan_files(files: Iterable[tuple[str, bytes]]) -> ScanResult:
+    """Scan files that are already in memory, given as pairs of a path and its content."""
+    result = ScanResult()
+    for path, content in files:
+        result.extend(scan_bytes(content, path))
+    return result
+
+
+def is_scannable(path: str | PurePath) -> bool:
+    """Whether a file found inside a project should be scanned."""
+    pure = PurePath(path)
+    return pure.suffix in PYTHON_SUFFIXES and not SKIPPED_DIRECTORIES.intersection(pure.parts[:-1])
+
+
+def scan_bytes(content: bytes, path: str = "<string>") -> ScanResult:
+    """Scan the content of a Python file, honouring a `# -*- coding -*-` line."""
+    if len(content) > MAX_FILE_BYTES:
+        return ScanResult(errors=[ScanError(path, "file is larger than 1 MB")])
+    try:
+        encoding, _ = tokenize.detect_encoding(io.BytesIO(content).readline)
+        source = content.decode(encoding)
+    except (SyntaxError, UnicodeDecodeError) as error:
+        return ScanResult(errors=[ScanError(path, f"cannot read file: {error}")])
+    return scan_source(source.replace("\r\n", "\n").replace("\r", "\n"), path)
 
 
 def scan_source(source: str, path: str = "<string>") -> ScanResult:
@@ -57,13 +92,22 @@ def scan_source(source: str, path: str = "<string>") -> ScanResult:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")  # such as invalid escapes in the scanned code
             tree = ast.parse(source)
-        result.findings = _FileScan(source, path).run(tree)
+        scan = _FileScan(source, path)
+        result.findings = scan.run(tree)
+        if scan.has_more:
+            message = f"only the first {MAX_FINDINGS:,} problems in this file are listed"
+            result.errors.append(ScanError(path, message))
+            return result
     except SyntaxError as error:
         result.errors.append(ScanError(path, f"syntax error on line {error.lineno}: {error.msg}"))
     except (ValueError, MemoryError) as error:
         result.errors.append(ScanError(path, f"cannot parse file: {error}"))
     except RecursionError:
         result.errors.append(ScanError(path, "code is nested too deeply to analyse"))
+    except TooSlow:
+        result.errors.append(
+            ScanError(path, f"took more than {MAX_CPU_SECONDS} seconds to analyse")
+        )
     if result.errors:
         result.files_scanned = 0
     return result
@@ -76,7 +120,7 @@ def _python_files(root: Path) -> Iterator[Path]:
     for directory, subdirectories, files in os.walk(root):
         subdirectories[:] = sorted(d for d in subdirectories if d not in SKIPPED_DIRECTORIES)
         for name in sorted(files):
-            if name.endswith((".py", ".pyw")):
+            if name.endswith(PYTHON_SUFFIXES):
                 yield Path(directory, name)
 
 
@@ -98,19 +142,29 @@ class _FileScan:
         self.suppressions = _suppressions(source)
         self.secrets: set[str] = set()
         self.found: dict[tuple[str, int, int], Finding] = {}
+        self.has_more = False
 
     def run(self, tree: ast.Module) -> list[Finding]:
-        rules = [rule() for rule in ALL_RULES]
+        checks = defaultdict(list)
+        for rule in (rule() for rule in ALL_RULES):
+            for node_type in rule.node_types:
+                checks[node_type].append(rule.check)
+        deadline = time.thread_time() + MAX_CPU_SECONDS
+        nodes = 0
 
         def on_node(node: ast.AST, flow: FlowAnalyzer) -> None:
-            for rule in rules:
-                if isinstance(node, rule.node_types):
-                    rule.check(node, context)
+            nonlocal nodes
+            nodes += 1
+            if nodes % 200 == 0 and time.thread_time() > deadline:
+                raise TooSlow
+            for check in checks.get(type(node), ()):
+                check(node, context)
 
         flow = FlowAnalyzer(collect_imports(tree), on_node)
         context = Context(flow, _is_test_file(self.path), self._report)
         flow.run(tree)
-        findings = [self._redact(finding) for finding in self.found.values()]
+        secrets = self._secret_parts()
+        findings = [self._redact(finding, secrets) for finding in self.found.values()]
         return sorted(findings, key=lambda f: (f.line, f.column, f.rule_id))
 
     def _report(
@@ -130,7 +184,11 @@ class _FileScan:
             return
         # Loops are analysed twice, so keep the more certain of two equal findings.
         key = (rule.id, node.lineno, node.col_offset)
-        if key in self.found and self.found[key].confidence >= confidence:
+        if key in self.found:
+            if self.found[key].confidence >= confidence:
+                return
+        elif len(self.found) >= MAX_FINDINGS:
+            self.has_more = True
             return
         if related_line is not None and node.lineno <= related_line <= node.end_lineno:
             related_line = None
@@ -154,23 +212,37 @@ class _FileScan:
         )
 
     def _is_suppressed(self, rule_id: str, first: int, last: int) -> bool:
-        for line in range(first, last + 1):
-            rules = self.suppressions.get(line)
-            if rules is not None and (not rules or rule_id in rules):
-                return True
-        return False
+        if last - first < len(self.suppressions):
+            lines = [line for line in range(first, last + 1) if line in self.suppressions]
+        else:
+            lines = [line for line in self.suppressions if first <= line <= last]
+        return any(not self.suppressions[n] or rule_id in self.suppressions[n] for n in lines)
 
-    def _redact(self, finding: Finding) -> Finding:
-        """Hide secrets, because findings end up in logs and pull request comments."""
-        snippet, message = finding.snippet, finding.message
-        for secret in sorted(self.secrets, key=len, reverse=True):
+    def _secret_parts(self) -> list[str]:
+        """The pieces of text to hide, longest first."""
+        parts: set[str] = set()
+        for secret in self.secrets:
             # A secret that spans lines, such as a private key, is hidden line by line.
             # The second form is how it looks when it is escaped inside a string literal.
-            for part in {*secret.splitlines(), *repr(secret)[1:-1].split("\\n")}:
-                if len(part) >= 4:
-                    snippet = snippet.replace(part, _mask(part))
-                    message = message.replace(part, _mask(part))
-        return Finding(**{**vars(finding), "snippet": snippet, "message": message})
+            parts.update(secret.splitlines(), repr(secret)[1:-1].split("\\n"))
+        return sorted((part for part in parts if len(part) >= 4), key=len, reverse=True)
+
+    @staticmethod
+    def _redact(finding: Finding, secrets: list[str]) -> Finding:
+        """Hide secrets, because findings end up in logs and pull request comments."""
+        snippet, message = finding.snippet, finding.message
+        for secret in secrets:
+            if secret in snippet:
+                snippet = snippet.replace(secret, _mask(secret))
+            if secret in message:
+                message = message.replace(secret, _mask(secret))
+        # Shortened only now, because half a secret would no longer be recognised.
+        snippet = "\n".join(_shorten(line) for line in snippet.split("\n"))
+        return replace(finding, snippet=snippet, message=message)
+
+
+def _shorten(line: str) -> str:
+    return line if len(line) <= MAX_SNIPPET_WIDTH else line[:MAX_SNIPPET_WIDTH] + "..."
 
 
 def _mask(secret: str) -> str:

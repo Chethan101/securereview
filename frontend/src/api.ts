@@ -1,0 +1,99 @@
+// Talks to the backend. The types mirror src/securereview_web/schemas.py.
+
+export type Level = 'high' | 'medium' | 'low'
+export type Counts = Record<Level, number>
+
+export type Scan = Counts & {
+  id: string
+  project: { id: number; name: string }
+  source: 'paste' | 'upload' | 'github'
+  label: string
+  status: 'queued' | 'running' | 'done' | 'failed'
+  error: string | null
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+  files_scanned: number
+  lines_scanned: number
+  file_error_count: number
+}
+
+export type Finding = {
+  id: number
+  rule_id: string
+  title: string
+  severity: Level
+  confidence: Level
+  owasp: string
+  cwe: string
+  path: string
+  line: number
+  column: number
+  end_line: number
+  snippet: string
+  message: string
+  recommendation: string
+  example_fix: string
+  related_line: number | null
+}
+
+export type ScanDetail = Scan & {
+  findings: Finding[]
+  file_errors: { path: string; message: string }[]
+}
+
+export type Project = {
+  id: number
+  name: string
+  created_at: string
+  scan_count: number
+  latest_scan: Scan | null
+}
+
+export class ApiError extends Error {
+  status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  let response: Response
+  try {
+    response = await fetch(`/api${path}`, options)
+  } catch {
+    throw new ApiError('The server cannot be reached. Check that SecureReview is running.', 0)
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    const message = body?.detail ?? `The server answered with error ${response.status}.`
+    throw new ApiError(message, response.status)
+  }
+  return response.status === 204 ? (undefined as T) : response.json()
+}
+
+const postJson = <T>(path: string, body: unknown) =>
+  request<T>(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+
+export const api = {
+  scanCode: (code: string, project: string) => postJson<Scan>('/scans', { code, project }),
+  scanRepository: (repository: string) => postJson<Scan>('/scans/github', { repository }),
+  scanFile: (file: File, project: string) => {
+    const body = new FormData()
+    body.append('file', file)
+    body.append('project', project)
+    return request<Scan>('/scans/upload', { method: 'POST', body })
+  },
+  getScan: (id: string) => request<ScanDetail>(`/scans/${id}`),
+  listScans: (projectId: string) =>
+    request<{ items: Scan[]; total: number }>(`/scans?project_id=${projectId}&limit=100`),
+  listProjects: () => request<Project[]>('/projects'),
+  getProject: (id: string) => request<Project>(`/projects/${id}`),
+  deleteProject: (id: number) => request<void>(`/projects/${id}`, { method: 'DELETE' }),
+}

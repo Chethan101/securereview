@@ -1,5 +1,7 @@
 """Fake tokens are assembled at run time, so that GitHub does not block pushes of this file."""
 
+import time
+
 import pytest
 
 from securereview import Confidence
@@ -80,6 +82,13 @@ def test_secret_is_hidden_in_other_findings_on_the_same_line(scan):
     findings += scan("import os\nos.system(run(x, password='hunter2'))")
     assert {f.rule_id for f in findings} == {"SR002", "SR003"}
     assert "hunter2" not in str([f.to_dict() for f in findings])
+
+
+@pytest.mark.parametrize("text", ["a." * 50_000, "a://b:" * 20_000, "-----BEGIN A " * 10_000])
+def test_hostile_strings_do_not_hang_the_scanner(scan, text):
+    start = time.perf_counter()
+    scan(f"password = {text!r}")
+    assert time.perf_counter() - start < 2
 
 
 def test_test_files_get_low_confidence(scan):

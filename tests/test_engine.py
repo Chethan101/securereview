@@ -2,7 +2,7 @@ import time
 
 import pytest
 
-from securereview import scan_path, scan_source
+from securereview import engine, is_scannable, scan_bytes, scan_files, scan_path, scan_source
 
 BAD = "import os\nos.system('ls ' + path)"
 
@@ -70,6 +70,29 @@ def test_nested_loops_stay_fast():
     assert time.perf_counter() - start < 2
 
 
+@pytest.mark.parametrize("step", [".a", "[0]", ".strip()"])
+@pytest.mark.parametrize("base", ["x", "x()", "request.args"])
+def test_long_chains_stay_fast(base, step):
+    start = time.perf_counter()
+    assert not scan_source(f"y = {base}{step * 100}").errors
+    assert time.perf_counter() - start < 2
+
+
+def test_code_that_takes_too_long_is_reported(monkeypatch):
+    monkeypatch.setattr(engine, "MAX_CPU_SECONDS", -1)
+    result = scan_source("x = 1\n" * 500)
+    assert "to analyse" in result.errors[0].message
+    assert result.files_scanned == 0
+
+
+def test_too_many_findings_are_cut_and_reported(monkeypatch):
+    monkeypatch.setattr(engine, "MAX_FINDINGS", 3)
+    result = scan_source("import os\n" + "os.system('ls ' + path)\n" * 5)
+    assert len(result.findings) == 3
+    assert "only the first 3 problems" in result.errors[0].message
+    assert result.files_scanned == 1
+
+
 @pytest.mark.parametrize(
     "block",
     [
@@ -108,6 +131,43 @@ def test_bad_files_do_not_stop_the_scan(tmp_path):
     result = scan_path(tmp_path)
     assert len(result.findings) == 1
     assert len(result.errors) == 2
+
+
+def test_files_in_memory():
+    result = scan_files([("a.py", BAD.encode()), ("b.py", b"def ("), ("c.py", b"x = 1")])
+    assert [f.path for f in result.findings] == ["a.py"]
+    assert [e.path for e in result.errors] == ["b.py"]
+    assert result.files_scanned == 2
+
+
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n", b"\r"])
+@pytest.mark.parametrize("bom", [b"", b"\xef\xbb\xbf"])
+def test_line_endings_and_byte_order_mark(newline, bom):
+    result = scan_bytes(bom + BAD.encode().replace(b"\n", newline))
+    assert [(f.line, f.snippet) for f in result.findings] == [(2, "os.system('ls ' + path)")]
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("app.py", True),
+        ("src/pkg/app.pyw", True),
+        ("notes.txt", False),
+        ("node_modules/x/setup.py", False),
+        ("project/.venv/lib/a.py", False),
+        ("build.py", True),
+    ],
+)
+def test_is_scannable(path, expected):
+    assert is_scannable(path) is expected
+
+
+def test_long_lines_are_shortened_after_secrets_are_hidden(scan):
+    # The secret straddles the cut, so cutting first would leave part of it visible.
+    padding = "a" * 285
+    (finding,) = scan(f"{padding} = connect(password='hunter2hunter2'); x = '{'b' * 1000}'")
+    assert "hunter" not in finding.snippet
+    assert len(finding.snippet) < 310
 
 
 def test_declared_encoding_is_used(tmp_path):

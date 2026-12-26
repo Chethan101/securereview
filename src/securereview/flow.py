@@ -294,7 +294,7 @@ class FlowAnalyzer:
             for child in ast.walk(case.pattern):
                 name = getattr(child, "name", None) or getattr(child, "rest", None)
                 if name:
-                    self.env[name] = self._derived(node.subject, name)
+                    self.env[name] = self._derived(self.value(node.subject), name)
             if case.guard is not None:
                 self._visit(case.guard)
             if not self._block(case.body):
@@ -373,7 +373,8 @@ class FlowAnalyzer:
             self.env = outer
             return
         for child in ast.iter_child_nodes(node):
-            self._visit(child)
+            if not isinstance(child, (ast.expr_context, ast.operator)):
+                self._visit(child)
         if isinstance(node, ast.NamedExpr):
             self._bind(node.target, self.value(node.value))
         elif isinstance(node, ast.Call):
@@ -391,9 +392,9 @@ class FlowAnalyzer:
             merged = merge(container, self.value(argument))
             self.env[name] = replace(merged, collection=container.collection)
 
-    def _derived(self, node: ast.expr, name: str) -> Value:
-        """Something taken out of `node`, such as an attribute, an item or a method result."""
-        base = self.value(node)
+    @staticmethod
+    def _derived(base: Value, name: str) -> Value:
+        """Something taken out of `base`, such as an attribute, an item or a method result."""
         if base.is_constant:
             return CONSTANT
         hole = next((hole for hole in base.holes if hole.tainted), None)
@@ -403,7 +404,7 @@ class FlowAnalyzer:
 
     def _element(self, node: ast.expr) -> Value:
         """One item of an iterable."""
-        return self._derived(node, label(node))
+        return self._derived(self.value(node), label(node))
 
     def _value_Constant(self, node: ast.Constant) -> Value:
         value = node.value
@@ -427,7 +428,7 @@ class FlowAnalyzer:
             return CONSTANT
         # An attribute of a constant is still unknown: `Config.table` can be set elsewhere.
         base = self.value(node.value)
-        return self._derived(node.value, label(node)) if base.holes else unknown(label(node))
+        return self._derived(base, label(node)) if base.holes else unknown(label(node))
 
     def _is_request_input(self, name: str) -> bool:
         *owner, attribute = name.split(".")
@@ -435,10 +436,11 @@ class FlowAnalyzer:
 
     def _value_Subscript(self, node: ast.Subscript) -> Value:
         name = dotted_name(node.value)
+        base = self.value(node.value)
         # Looking up user input in a fixed dict or list gives one of the fixed values.
-        if self.value(node.value).is_constant and (name is None or name in self.env):
+        if base.is_constant and (name is None or name in self.env):
             return CONSTANT
-        return self._derived(node.value, label(node))
+        return self._derived(base, label(node))
 
     def _value_JoinedStr(self, node: ast.JoinedStr) -> Value:
         return concat((self.value(part) for part in node.values), node.lineno)
@@ -556,7 +558,7 @@ class FlowAnalyzer:
             if func.attr in {"keys", "values", "items"}:
                 return receiver
         if receiver.tainted:
-            return self._derived(func.value, label(node))
+            return self._derived(receiver, label(node))
         if self._is_request_input(self.full_name(func) or dotted_name(func) or ""):
             return unknown(label(node), tainted=True)
         return unknown(label(node))

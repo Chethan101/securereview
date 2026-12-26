@@ -36,6 +36,9 @@ SECURITY_VALUE = re.compile(
 )
 
 
+AES_GCM_EXAMPLE = "nonce = os.urandom(12)\nencrypted = AESGCM(key).encrypt(nonce, data, None)"
+
+
 class WeakCrypto(Rule):
     info = RuleInfo(
         id="SR004",
@@ -97,6 +100,7 @@ class WeakCrypto(Rule):
                 Confidence.MEDIUM,
                 f"{algorithm} is broken: two different inputs can be made to give the same hash. "
                 "Do not use it for signatures, integrity checks or passwords.",
+                example_fix="digest = hashlib.sha256(data).hexdigest()",
             )
 
     def _check_cipher(self, node: ast.Call, ctx: Context) -> None:
@@ -108,6 +112,7 @@ class WeakCrypto(Rule):
                 Severity.HIGH,
                 Confidence.HIGH,
                 f"{match[1] or match[2]} is an outdated cipher that can be broken in practice.",
+                example_fix=AES_GCM_EXAMPLE,
             )
 
     def _report_ecb(self, node: ast.AST, ctx: Context) -> None:
@@ -117,6 +122,7 @@ class WeakCrypto(Rule):
             Severity.HIGH,
             Confidence.HIGH,
             "ECB mode encrypts equal blocks to equal output, so patterns in the data stay visible.",
+            example_fix=AES_GCM_EXAMPLE,
         )
 
     def _check_random(self, node: ast.AST, ctx: Context) -> None:
@@ -143,5 +149,6 @@ class WeakCrypto(Rule):
                     Confidence.MEDIUM,
                     f"`{label(child)}` is used for `{purpose}`, but the random module is "
                     "predictable. An attacker who sees some values can work out the next ones.",
+                    example_fix="token = secrets.token_urlsafe(32)",
                 )
                 return

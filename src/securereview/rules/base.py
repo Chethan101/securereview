@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ..flow import FlowAnalyzer
 from ..models import Confidence, RuleInfo, Severity
@@ -35,9 +35,15 @@ class Context:
         message: str,
         related_line: int | None = None,
         secret: str | None = None,
+        example_fix: str | None = None,
     ) -> None:
-        """Record a finding. `secret` is hidden wherever it appears in the results."""
-        self._report(rule.info, node, severity, confidence, message, related_line, secret)
+        """Record a finding.
+
+        `secret` is hidden wherever it appears in the results. `example_fix` replaces the
+        rule's own example where that does not fit.
+        """
+        info = replace(rule.info, example_fix=example_fix) if example_fix else rule.info
+        self._report(info, node, severity, confidence, message, related_line, secret)
 
 
 class Rule(ABC):

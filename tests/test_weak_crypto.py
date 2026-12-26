@@ -43,6 +43,21 @@ def test_safe(scan, code):
     assert scan(code) == []
 
 
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("import hashlib\nhashlib.md5(data)", "sha256"),
+        ("import hashlib\nhashlib.md5(password)", "argon2"),
+        ("from Crypto.Cipher import DES\nDES.new(key)", "AESGCM"),
+        (CIPHERS + "modes.ECB()", "AESGCM"),
+        ("import random\ntoken = random.random()", "secrets."),
+    ],
+)
+def test_the_example_fits_the_problem(scan, code, expected):
+    (finding,) = scan(code)
+    assert expected in finding.example_fix
+
+
 def test_hashing_a_password_is_more_severe(scan):
     (checksum,) = scan("import hashlib\nhashlib.md5(data)")
     (password,) = scan("import hashlib\nhashlib.md5(password.encode())")

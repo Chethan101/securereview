@@ -21,7 +21,10 @@ KNOWN_FORMATS = {
     "private key": r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----\s*[A-Za-z0-9+/=]{16,}",
 }
 KNOWN_FORMATS = {name: re.compile(pattern) for name, pattern in KNOWN_FORMATS.items()}
-URL_PASSWORD = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s:/@]*:(?P<password>[^\s/@]+)@[\w.-]+", re.I)
+# The length limit matters: without it, a long string of "a.a.a." takes minutes to search.
+URL_PASSWORD = re.compile(
+    r"\b[a-z][a-z0-9+.-]{0,30}://[^\s:/@]*:(?P<password>[^\s/@]+)@[\w.-]+", re.I
+)
 
 PASSWORD_NAME = re.compile(r"(^|_)(password|passwd|passphrase|pwd|pass)$")
 KEY_NAME = re.compile(
@@ -131,12 +134,13 @@ class HardcodedSecret(Rule):
         # A value in a known format is reported once, by _check_format.
         if not found or self._known_secret(value):
             return
+        shown_name = name if len(name) <= 60 else name[:60] + "..."
         ctx.report(
             self,
             node,
             Severity.HIGH,
             Confidence.LOW if ctx.is_test_file else Confidence.MEDIUM,
-            f"`{name}` is set to a fixed value in the source code. "
+            f"`{shown_name}` is set to a fixed value in the source code. "
             "Anyone who can read the repository can use it.",
             secret=value,
         )
