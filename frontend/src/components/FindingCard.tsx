@@ -6,6 +6,19 @@ import { SeverityIcon } from './Severity.tsx'
 /** A line of code with a review comment attached to it. */
 export function FindingCard({ finding }: { finding: Finding }) {
   const cweNumber = finding.cwe.replace('CWE-', '')
+  if (finding.in_test_code) {
+    return (
+      <article className="finding test-code">
+        <Code code={finding.snippet} firstLine={finding.line} />
+        <div className="comment">
+          <h3>{finding.title}</h3>
+          <p>
+            <Message text={finding.message} />
+          </p>
+        </div>
+      </article>
+    )
+  }
   return (
     <article className={`finding ${finding.severity}`}>
       <Code code={finding.snippet} firstLine={finding.line} />

@@ -74,7 +74,13 @@ def test_upgrading_keeps_existing_scans(tmp_path):
             "INSERT INTO scans (id, project_id, source, label, status, created_at, files_scanned, "
             "lines_scanned, high, medium, low, file_error_count, file_errors) VALUES "
             "('00000000000040008000000000000000', 5, 'paste', 'a.py', 'done', '2026-12-01', "
-            "1, 1, 0, 0, 0, 0, '[]')"
+            "1, 1, 1, 0, 0, 0, '[]')"
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO findings (scan_id, rule_id, title, severity, confidence, owasp, cwe, "
+            'path, "line", "column", end_line, snippet, message, recommendation, example_fix) '
+            "VALUES ('00000000000040008000000000000000', 'SR003', 'Secret', 'high', 'low', "
+            "'A07', 'CWE-798', 'tests/a.py', 1, 1, 1, '', '', '', '')"
         )
     engine.dispose()
 
@@ -83,4 +89,7 @@ def test_upgrading_keeps_existing_scans(tmp_path):
     with TestClient(app, base_url="http://localhost") as client:
         [project] = client.get("/api/projects").json()
         assert (project["id"], project["name"], project["scan_count"]) == (5, "Demo", 1)
-        assert client.get("/api/scans").json()["total"] == 1
+        [scan] = client.get("/api/scans").json()["items"]
+        assert (scan["high"], scan["test_findings"]) == (1, 0)
+        [finding] = client.get(f"/api/scans/{scan['id']}").json()["findings"]
+        assert finding["in_test_code"] is False

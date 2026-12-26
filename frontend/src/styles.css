@@ -431,6 +431,10 @@ td.name {
   --severity: var(--low);
 }
 
+.test-code {
+  --severity: var(--field-line);
+}
+
 .severity-icon {
   fill: var(--severity);
 }
@@ -491,6 +495,22 @@ td.name {
 .file-errors ul {
   margin: 0.5rem 0;
   padding-left: 1.25rem;
+}
+
+.test-findings {
+  margin-top: 2.5rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--line);
+}
+
+.test-findings summary {
+  font-size: 1.05rem;
+  font-weight: 620;
+  cursor: pointer;
+}
+
+.test-findings summary + p {
+  margin-top: 0.75rem;
 }
 
 .file-name {

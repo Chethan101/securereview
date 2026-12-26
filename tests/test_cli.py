@@ -55,3 +55,13 @@ def test_unscannable_file_is_not_a_pass(tmp_path, capsys):
     file.write_text("def (")
     assert main(["scan", str(file)]) == 2
     assert "Not scanned" in capsys.readouterr().out
+
+
+def test_problems_in_tests_are_listed_but_do_not_count(tmp_path, capsys):
+    (tmp_path / "test_login.py").write_text("password = 'hunter2'")
+    (tmp_path / "app.py").write_text("print(1)")
+    assert main(["scan", str(tmp_path)]) == 0
+    output = capsys.readouterr().out
+    assert "In test code, which is usually harmless:" in output
+    assert "test_login.py:1  Hardcoded secret [SR003]" in output
+    assert "No issues found in 2 files, 2 lines. 1 more in test code." in output

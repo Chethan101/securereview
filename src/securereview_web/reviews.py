@@ -112,7 +112,7 @@ class PullRequestReview:
         findings = [f for f in result.findings if self._changes[f.path].affects(f)]
         findings.sort(key=lambda f: (-f.severity, -f.confidence, f.path, f.line))
         result = replace(result, findings=findings, errors=[*result.errors, *self._skipped])
-        self._comment(findings)
+        self._comment(result.problems)
         self._check(_conclusion(result), _title(result), self._summary(result))
         return result
 
@@ -180,35 +180,41 @@ class PullRequestReview:
 
     def _summary(self, result: ScanResult) -> str:
         lines = [f"Checked the changed lines in {_count(result.files_scanned, 'Python file')}."]
-        if result.findings:
-            lines.append("")
-        for finding in result.findings[:MAX_LISTED]:
-            url = f"https://github.com/{self._name}/blob/{self._commit}/{quote(finding.path)}"
-            place = code_span(f"{finding.path}:{finding.line}")
-            level = finding.severity.name.capitalize()
-            lines.append(f"- **{level}: {finding.title}** in [{place}]({url}#L{finding.line})")
-        if len(result.findings) > MAX_LISTED:
-            lines.append(f"- and {len(result.findings) - MAX_LISTED:,} more")
+        if result.problems:
+            lines += ["", *_listed([self._list_item(f) for f in result.problems])]
         if result.errors:
-            lines += ["", "**Not checked**", ""]
-        for error in result.errors[:MAX_LISTED]:
-            lines.append(f"- {code_span(error.path)}: {code_span(error.message)}")
-        if len(result.errors) > MAX_LISTED:
-            lines.append(f"- and {len(result.errors) - MAX_LISTED:,} more")
+            items = [f"- {code_span(e.path)}: {code_span(e.message)}" for e in result.errors]
+            lines += ["", "**Not checked**", "", *_listed(items)]
+        if result.test_findings:
+            lines += ["", "**In test code, which is usually harmless**", ""]
+            lines += _listed([self._list_item(f) for f in result.test_findings])
         return "\n".join(lines)
+
+    def _list_item(self, finding: Finding) -> str:
+        url = f"https://github.com/{self._name}/blob/{self._commit}/{quote(finding.path)}"
+        place = code_span(f"{finding.path}:{finding.line}")
+        level = "" if finding.in_test_code else f"{finding.severity.name.capitalize()}: "
+        return f"- **{level}{finding.title}** in [{place}]({url}#L{finding.line})"
+
+
+def _listed(items: list[str]) -> list[str]:
+    more = len(items) - MAX_LISTED
+    return [*items[:MAX_LISTED], f"- and {more:,} more"] if more > 0 else items
 
 
 def _conclusion(result: ScanResult) -> str:
-    if any(finding.severity == Severity.HIGH for finding in result.findings):
+    if any(finding.severity == Severity.HIGH for finding in result.problems):
         return "failure"
-    return "neutral" if result.findings or result.errors else "success"
+    return "neutral" if result.problems or result.errors else "success"
 
 
 def _title(result: ScanResult) -> str:
-    if result.findings:
-        return f"Found {_problems(len(result.findings))} in the changed lines"
+    if result.problems:
+        return f"Found {_problems(len(result.problems))} in the changed lines"
     if result.errors:
         return f"No problems found, but {_count(len(result.errors), 'file')} could not be checked"
+    if result.test_findings:
+        return "No problems found outside of test code"
     if result.files_scanned == 0:
         return "No Python code was changed"
     return "No problems found in the changed lines"

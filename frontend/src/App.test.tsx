@@ -21,6 +21,7 @@ const scan: Scan = {
   high: 1,
   medium: 1,
   low: 0,
+  test_findings: 0,
   file_error_count: 0,
 }
 
@@ -41,6 +42,7 @@ const finding: Finding = {
   recommendation: 'Pass values as query parameters.',
   example_fix: 'cursor.execute(query, (user_id,))',
   related_line: 17,
+  in_test_code: false,
 }
 
 const detail: ScanDetail = {
@@ -145,6 +147,32 @@ test('findings are explained and can be filtered', async () => {
 
   await user.selectOptions(screen.getByLabelText('Kind of problem'), 'SQL injection')
   expect(screen.getByText('No problems match both filters.')).toBeVisible()
+})
+
+test('findings in test code are folded and not counted', async () => {
+  const inTest = { ...finding, id: 3, title: 'Hardcoded secret', path: 'tests/a.py', in_test_code: true }
+  const findings = [...detail.findings, inTest]
+  replies['GET /api/scans/scan-1'] = { body: { ...detail, test_findings: 1, findings } }
+  const user = openPage('/scans/scan-1')
+  expect(await screen.findByRole('heading', { name: '2 problems found' })).toBeVisible()
+  expect(screen.queryByRole('option', { name: 'Hardcoded secret' })).toBeNull()
+  expect(screen.getByText('tests/a.py')).not.toBeVisible()
+
+  await user.click(screen.getByText('1 finding in test code'))
+  const card = screen.getByRole('heading', { name: 'Hardcoded secret' }).closest('article')!
+  expect(card).toBeVisible()
+  expect(card).not.toHaveTextContent('severity')
+})
+
+test('a scan that only found something in test code', async () => {
+  const findings = [{ ...finding, in_test_code: true }]
+  replies['GET /api/scans/scan-1'] = {
+    body: { ...detail, high: 0, medium: 0, test_findings: 5, findings },
+  }
+  openPage('/scans/scan-1')
+  expect(await screen.findByRole('heading', { name: 'No problems found outside of test code' })).toBeVisible()
+  expect(screen.getByText('5 findings in test code')).toBeVisible()
+  expect(screen.getByText('Only 1 of them are listed.')).toBeInTheDocument()
 })
 
 test('code from a scan is shown as text, not as HTML', async () => {

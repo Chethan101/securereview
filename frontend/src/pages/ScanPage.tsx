@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router'
 import { api, type ScanDetail } from '../api.ts'
-import { Findings } from '../components/Findings.tsx'
+import { Findings, TestFindings } from '../components/Findings.tsx'
 import { PageError } from '../components/PageError.tsx'
 import { plural, pullRequestUrl, scanDuration, total } from '../format.ts'
 
@@ -68,6 +68,7 @@ function isActive(scan: ScanDetail): boolean {
 function headline(scan: ScanDetail): string {
   if (isActive(scan)) return `Scanning ${scan.label}…`
   if (scan.status === 'failed') return 'The scan failed'
+  if (total(scan) === 0 && scan.test_findings > 0) return 'No problems found outside of test code'
   const result = total(scan) === 0 ? 'No problems found' : `${plural(total(scan), 'problem')} found`
   return scan.source === 'pull_request' ? `${result} in the changed lines` : result
 }
@@ -98,6 +99,7 @@ function Results({ scan }: { scan: ScanDetail }) {
       ) : (
         <Findings scan={scan} />
       )}
+      {scan.test_findings > 0 && <TestFindings scan={scan} />}
     </>
   )
 }

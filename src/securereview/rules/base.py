@@ -35,15 +35,22 @@ class Context:
         message: str,
         related_line: int | None = None,
         secret: str | None = None,
+        recommendation: str | None = None,
         example_fix: str | None = None,
+        matters_in_tests: bool = False,
     ) -> None:
         """Record a finding.
 
-        `secret` is hidden wherever it appears in the results. `example_fix` replaces the
-        rule's own example where that does not fit.
+        `secret` is hidden wherever it appears in the results. `recommendation` and
+        `example_fix` replace the rule's own where those do not fit.
         """
-        info = replace(rule.info, example_fix=example_fix) if example_fix else rule.info
-        self._report(info, node, severity, confidence, message, related_line, secret)
+        info = replace(
+            rule.info,
+            recommendation=recommendation or rule.info.recommendation,
+            example_fix=example_fix or rule.info.example_fix,
+        )
+        in_test_code = self.is_test_file and not matters_in_tests
+        self._report(info, node, severity, confidence, message, related_line, secret, in_test_code)
 
 
 class Rule(ABC):

@@ -129,7 +129,7 @@ def _is_test_file(path: str) -> bool:
     return (
         pure.name.startswith("test_")
         or pure.name.endswith("_test.py")
-        or pure.name == "conftest.py"
+        or pure.name in {"conftest.py", "tests.py"}
         or bool({"test", "tests"} & set(pure.parts[:-1]))
     )
 
@@ -176,6 +176,7 @@ class _FileScan:
         message: str,
         related_line: int | None,
         secret: str | None,
+        in_test_code: bool,
     ) -> None:
         if secret:
             # Kept even for suppressed findings, whose line may appear in another snippet.
@@ -209,6 +210,7 @@ class _FileScan:
             recommendation=rule.recommendation,
             example_fix=rule.example_fix,
             related_line=related_line,
+            in_test_code=in_test_code,
         )
 
     def _is_suppressed(self, rule_id: str, first: int, last: int) -> bool:

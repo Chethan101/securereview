@@ -18,6 +18,7 @@
   "high": 5,
   "medium": 0,
   "low": 0,
+  "test_findings": 0,
   "file_error_count": 0,
   "file_errors": [],
   "findings": [
@@ -37,7 +38,8 @@
       "message": "`user_id` (from `request.args`) is inserted directly into the SQL text. If an attacker controls it, they can change what the query does.",
       "recommendation": "Pass values as query parameters, so the database never reads them as SQL. Table and column names cannot be parameters: check those against a fixed list of allowed names.",
       "example_fix": "cursor.execute(\"SELECT * FROM users WHERE id = %s\", (user_id,))",
-      "related_line": 17
+      "related_line": 17,
+      "in_test_code": false
     },
     {
       "id": 1,
@@ -55,7 +57,8 @@
       "message": "`host` (from `request.args`) is passed to a system shell. Characters such as `;`, `|` or `$()` in it would run extra commands.",
       "recommendation": "Run the program without a shell by passing a list of arguments. If you need a shell, wrap each value in shlex.quote().",
       "example_fix": "subprocess.run([\"ping\", \"-c\", \"1\", host], check=True)",
-      "related_line": null
+      "related_line": null,
+      "in_test_code": false
     },
     {
       "id": 2,
@@ -73,7 +76,8 @@
       "message": "MD5 is used on a password. It is so fast that an attacker with the stored hashes can try billions of guesses per second.",
       "recommendation": "Use Argon2, bcrypt or scrypt for passwords, SHA-256 or better for other hashes, AES-GCM for encryption, and the secrets module for tokens. If a hash has nothing to do with security, say so with usedforsecurity=False.",
       "example_fix": "password_hash = argon2.PasswordHasher().hash(password)",
-      "related_line": null
+      "related_line": null,
+      "in_test_code": false
     },
     {
       "id": 3,
@@ -91,7 +95,8 @@
       "message": "`request.data` is loaded with `pickle.loads`. An attacker who controls the data can take over this program.",
       "recommendation": "Use a format that only holds data, such as JSON or yaml.safe_load(). If you have to use pickle, load only files your own system wrote and check an HMAC signature first.",
       "example_fix": "data = json.loads(payload)",
-      "related_line": null
+      "related_line": null,
+      "in_test_code": false
     },
     {
       "id": 4,
@@ -109,7 +114,8 @@
       "message": "`DB_PASSWORD` is set to a fixed value in the source code. Anyone who can read the repository can use it.",
       "recommendation": "Load the secret from an environment variable or a secrets manager. Replace the exposed value too, because it stays in the Git history after you delete the line.",
       "example_fix": "API_KEY = os.environ[\"API_KEY\"]",
-      "related_line": null
+      "related_line": null,
+      "in_test_code": false
     }
   ]
 }

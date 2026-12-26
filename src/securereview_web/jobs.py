@@ -213,9 +213,10 @@ def _nothing_scanned(result: ScanResult) -> str:
 
 def _store(sessions: sessionmaker[Session], scan_id: UUID, result: ScanResult) -> None:
     findings = sorted(
-        result.findings, key=lambda f: (-f.severity, -f.confidence, f.path, f.line, f.column)
+        result.findings,
+        key=lambda f: (f.in_test_code, -f.severity, -f.confidence, f.path, f.line, f.column),
     )
-    counts = Counter(finding.severity for finding in findings)
+    counts = Counter(finding.severity for finding in result.problems)
     with sessions.begin() as session:
         scan = session.get(Scan, scan_id)
         if scan is None:
@@ -231,6 +232,7 @@ def _store(sessions: sessionmaker[Session], scan_id: UUID, result: ScanResult) -
         scan.high = counts[Severity.HIGH]
         scan.medium = counts[Severity.MEDIUM]
         scan.low = counts[Severity.LOW]
+        scan.test_findings = len(result.test_findings)
         scan.file_error_count = len(result.errors)
         if keep_details:
             scan.file_errors = [

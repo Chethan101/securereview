@@ -20,6 +20,12 @@ There are three ways to use it:
 | SR004 | Weak cryptography | A04 Cryptographic Failures | CWE-327 |
 | SR005 | Unsafe deserialization | A08 Software or Data Integrity Failures | CWE-502 |
 
+Hardcoded secrets include default values, such as `os.getenv("SECRET_KEY", "dev-secret")`. If the
+variable is missing on the server, the app would run with a key that anyone can read in the code.
+
+Findings in test code (`tests` folders, `test_*.py`, `conftest.py`) are listed separately and do not
+count, because they are usually harmless. Keys of services such as AWS or GitHub always count.
+
 ## Setup
 
 Needs Python 3.11 or newer, and Node.js 20.19 or newer for the web app. In PowerShell:
@@ -104,7 +110,7 @@ securereview scan . --format json --min-confidence medium
 ```
 
 The exit code is 0 if nothing was found, 1 if there are findings and 2 if a file could not be
-scanned. `--fail-on high` ignores lower severities when setting the exit code.
+scanned. Findings in test code do not change it. `--fail-on high` also ignores lower severities.
 
 To accept a finding, add a comment to its line: `# securereview: ignore[SR004]`.
 
@@ -132,7 +138,7 @@ A pull request takes this way:
 2. `reviews.py` gets the changed files and scans each of them completely, because a problem can
    depend on lines further up. It then keeps only the problems that touch a changed line.
 3. It comments on those lines, unless it did so for an earlier commit, and sets a check: failed for
-   high severity, neutral for the rest.
+   high severity, neutral for the rest. Problems in test code are only listed in the check.
 
 Security of the site itself:
 

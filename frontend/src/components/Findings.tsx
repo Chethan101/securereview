@@ -1,23 +1,22 @@
 import { useState } from 'react'
 import type { Finding, Level, ScanDetail } from '../api.ts'
-import { LEVELS, LEVEL_NAMES, total } from '../format.ts'
+import { LEVELS, LEVEL_NAMES, plural, total } from '../format.ts'
 import { FindingCard } from './FindingCard.tsx'
 import { SeverityIcon } from './Severity.tsx'
 
 const PAGE_SIZE = 50
 
-/** Everything a scan found, by file and with filters. */
+/** The problems that a scan found, by file and with filters. Leaves out those in test code. */
 export function Findings({ scan }: { scan: ScanDetail }) {
   const [level, setLevel] = useState<Level | 'all'>('all')
   const [rule, setRule] = useState('all')
-  const [limit, setLimit] = useState(PAGE_SIZE)
 
-  const rules = new Map(scan.findings.map((finding) => [finding.rule_id, finding.title]))
-  const matching = scan.findings.filter(
+  const problems = scan.findings.filter((finding) => !finding.in_test_code)
+  const rules = new Map(problems.map((finding) => [finding.rule_id, finding.title]))
+  const matching = problems.filter(
     (finding) =>
       (level === 'all' || finding.severity === level) && (rule === 'all' || finding.rule_id === rule),
   )
-  const notStored = total(scan) - scan.findings.length
 
   return (
     <>
@@ -54,13 +53,40 @@ export function Findings({ scan }: { scan: ScanDetail }) {
           </select>
         )}
       </div>
-      {notStored > 0 && (
+      {total(scan) > problems.length && (
         <p className="quiet">
-          Only the {scan.findings.length.toLocaleString('en')} most severe problems are listed.
+          Only the {problems.length.toLocaleString('en')} most severe problems are listed.
         </p>
       )}
       {matching.length === 0 && <p>No problems match both filters.</p>}
-      {groupByFile(matching.slice(0, limit)).map(([path, findings]) => (
+      <FindingList findings={matching} />
+    </>
+  )
+}
+
+/** Folded, because these are usually harmless and would hide the problems that matter. */
+export function TestFindings({ scan }: { scan: ScanDetail }) {
+  const findings = scan.findings.filter((finding) => finding.in_test_code)
+  return (
+    <details className="test-findings">
+      <summary>{plural(scan.test_findings, 'finding')} in test code</summary>
+      <p className="quiet">
+        These are usually harmless, because tests do not run on the live site and most passwords in them
+        are made up. If one of these passwords is real, change it and remove it from the code.
+      </p>
+      {scan.test_findings > findings.length && (
+        <p className="quiet">Only {findings.length.toLocaleString('en')} of them are listed.</p>
+      )}
+      <FindingList findings={findings} />
+    </details>
+  )
+}
+
+function FindingList({ findings }: { findings: Finding[] }) {
+  const [limit, setLimit] = useState(PAGE_SIZE)
+  return (
+    <>
+      {groupByFile(findings.slice(0, limit)).map(([path, findings]) => (
         <section key={path}>
           <h2 className="file-name">{path}</h2>
           {findings.map((finding) => (
@@ -68,9 +94,9 @@ export function Findings({ scan }: { scan: ScanDetail }) {
           ))}
         </section>
       ))}
-      {matching.length > limit && (
+      {findings.length > limit && (
         <button type="button" onClick={() => setLimit(limit + PAGE_SIZE)}>
-          Show more ({matching.length - limit} left)
+          Show more ({findings.length - limit} left)
         </button>
       )}
     </>

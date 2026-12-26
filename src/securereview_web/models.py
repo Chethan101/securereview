@@ -94,6 +94,7 @@ class Scan(Base):
     high: Mapped[int] = mapped_column(default=0)
     medium: Mapped[int] = mapped_column(default=0)
     low: Mapped[int] = mapped_column(default=0)
+    test_findings: Mapped[int] = mapped_column(default=0)  # in test code, not counted above
 
     # Files that were not scanned, or not completely. Only the first few are kept.
     file_error_count: Mapped[int] = mapped_column(default=0)
@@ -120,7 +121,7 @@ class Upload(Base):
 
 
 class Finding(Base):
-    """One problem. Rows are stored most severe first, so sorting by id keeps that order."""
+    """One problem. Sorting by id gives the most severe first, and those in test code last."""
 
     __tablename__ = "findings"
 
@@ -141,3 +142,4 @@ class Finding(Base):
     recommendation: Mapped[str] = mapped_column(Text)
     example_fix: Mapped[str] = mapped_column(Text)
     related_line: Mapped[int | None]
+    in_test_code: Mapped[bool] = mapped_column(default=False)

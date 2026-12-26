@@ -128,6 +128,26 @@ def test_a_change_far_from_the_reported_line_counts(send, github):
     assert comment["line"] == 1
 
 
+def test_problems_in_test_code_are_only_listed_in_the_check(send, push, github, sign_in):
+    github.change("tests/test_app.py", BAD)
+    send(event())
+    assert github.reviews == []
+    [check] = github.checks
+    assert check["conclusion"] == "success"
+    assert check["output"]["title"] == "No problems found outside of test code"
+    summary = check["output"]["summary"]
+    assert "**In test code, which is usually harmless**\n\n- **Command injection** in [" in summary
+    [scan] = sign_in(ALICE).get("/api/scans").json()["items"]
+    assert (scan["high"], scan["test_findings"]) == (0, 1)
+
+    github.change("app.py", BAD)
+    push()
+    [comment] = github.reviews[0]["comments"]
+    assert comment["path"] == "app.py"
+    assert github.checks[1]["conclusion"] == "failure"
+    assert github.checks[1]["output"]["title"] == "Found 1 possible problem in the changed lines"
+
+
 def test_the_same_problem_is_only_commented_on_once(send, push, github):
     github.change("app.py", BAD)
     send(event())

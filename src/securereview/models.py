@@ -50,6 +50,8 @@ class Finding:
     example_fix: str
     # Where the dangerous value was built, when that is not the reported line.
     related_line: int | None = None
+    # Test code is not reachable from outside, and its passwords are usually made up.
+    in_test_code: bool = False
 
     def to_dict(self) -> dict:
         data = asdict(self)
@@ -72,6 +74,15 @@ class ScanResult:
     errors: list[ScanError] = field(default_factory=list)
     files_scanned: int = 0
     lines_scanned: int = 0
+
+    @property
+    def problems(self) -> list[Finding]:
+        """The findings that count, which are all except those in test code."""
+        return [finding for finding in self.findings if not finding.in_test_code]
+
+    @property
+    def test_findings(self) -> list[Finding]:
+        return [finding for finding in self.findings if finding.in_test_code]
 
     def extend(self, other: ScanResult) -> None:
         self.findings.extend(other.findings)

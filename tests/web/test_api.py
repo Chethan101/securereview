@@ -55,6 +55,22 @@ def test_most_severe_findings_come_first(client):
     assert found == [("high", "medium"), ("high", "low"), ("medium", "medium")]
 
 
+def test_findings_in_test_code_are_kept_apart(client):
+    files = {
+        "tests/test_app.py": "password = 'hunter2'\n" + BAD,
+        "app.py": "import hashlib\nhashlib.md5(x)",
+    }
+    response = upload(client, "shop.zip", make_zip(files))
+    scan = client.get(f"/api/scans/{response.json()['id']}").json()
+    assert (scan["high"], scan["medium"], scan["low"], scan["test_findings"]) == (0, 1, 0, 2)
+    found = [(f["path"], f["severity"], f["in_test_code"]) for f in scan["findings"]]
+    assert found == [
+        ("app.py", "medium", False),
+        ("tests/test_app.py", "high", True),
+        ("tests/test_app.py", "high", True),
+    ]
+
+
 def test_code_is_deleted_after_the_scan_and_secrets_are_not_stored(client, sessions):
     scan = submit(client, "password = 'hunter2'")
     assert scan["high"] == 1

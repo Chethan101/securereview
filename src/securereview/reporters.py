@@ -22,7 +22,7 @@ def to_json(result: ScanResult) -> str:
 
 def to_text(result: ScanResult) -> str:
     blocks = []
-    for finding in result.findings:
+    for finding in result.problems:
         lines = [
             f"{finding.path}:{finding.line}:{finding.column}",
             f"  {finding.severity.name} {finding.title} [{finding.rule_id}]"
@@ -40,6 +40,9 @@ def to_text(result: ScanResult) -> str:
             f"  Example:  {finding.example_fix}",
         ]
         blocks.append("\n".join(lines))
+    if result.test_findings:
+        lines = [f"  {f.path}:{f.line}  {f.title} [{f.rule_id}]" for f in result.test_findings]
+        blocks.append("\n".join(["In test code, which is usually harmless:", *lines]))
     if result.errors:
         errors = [f"  {error.path}: {error.message}" for error in result.errors]
         blocks.append("\n".join(["Not scanned:", *errors]))
@@ -48,9 +51,11 @@ def to_text(result: ScanResult) -> str:
 
 
 def _summary(result: ScanResult) -> str:
-    counts = Counter(finding.severity for finding in result.findings)
+    counts = Counter(finding.severity for finding in result.problems)
     found = ", ".join(f"{counts[s]} {s.name.lower()}" for s in reversed(Severity) if counts[s])
-    total = len(result.findings)
+    total = counts.total()
     issues = f"{total} issue{'' if total == 1 else 's'} ({found})" if total else "No issues found"
     files = f"{result.files_scanned} file{'' if result.files_scanned == 1 else 's'}"
-    return f"{issues} in {files}, {result.lines_scanned} lines."
+    in_tests = len(result.test_findings)
+    more = f" {in_tests} more in test code." if in_tests else ""
+    return f"{issues} in {files}, {result.lines_scanned} lines.{more}"

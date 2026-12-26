@@ -1,7 +1,7 @@
 """Command line interface.
 
 Exit codes: 0 = nothing at or above --fail-on, 1 = findings, 2 = wrong usage or a file could
-not be scanned.
+not be scanned. Findings in test code are listed, but do not count.
 """
 
 from __future__ import annotations
@@ -61,6 +61,6 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.fail_on != "never":
         threshold = Severity[args.fail_on.upper()]
-        if any(finding.severity >= threshold for finding in result.findings):
+        if any(finding.severity >= threshold for finding in result.problems):
             return 1
     return 2 if result.errors else 0

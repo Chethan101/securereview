@@ -8,7 +8,7 @@ from collections import Counter
 from ..flow import inline
 from ..models import Confidence, RuleInfo, Severity
 from ..names import dotted_name
-from .base import Context, Rule
+from .base import Context, Rule, argument
 
 # Formats specific enough to report wherever they appear.
 KNOWN_FORMATS = {
@@ -33,13 +33,22 @@ KEY_NAME = re.compile(
     r"|auth_?token|refresh_token|bearer_token|private_?key|encryption_key|signing_key"
     r"|secret_access_key|token)$"
 )
+# Keys that the app itself signs or encrypts with. Even "changeme" works as one, so any fixed
+# value is a problem. For the names above, such a value is only a hint for whoever sets it up.
+SIGNING_NAME = re.compile(
+    r"(^|_)(secret_?key|jwt_secret|jwt_key|session_secret|cookie_secret|signing_key|encryption_key)$"
+)
 PLACEHOLDER = re.compile(
     r"^(\W*|x+|none|null|true|false|undefined|todo|tbd|redacted|placeholder|(password|secret|token)s?)$"
+    r"|^(empty|dummy|unused|(not|no)[ _-]?(needed|required|set|used|key))$"
     r"|^[<{$%].*[>})%]$|^\$\w+$|\*{3,}|\.\.\.|x{6,}"
     r"|\b(your|my|insert|replace|enter|example|dummy|sample)[ _-]"
     r"|[ _-](here|example|placeholder)\b",
     re.I,
 )
+
+TEMPLATE = re.compile(r"^\W*$|^[<{$%].*[>})%]$|^\$\w+$")
+READS_ENVIRONMENT = {"os.getenv", "os.environ.get", "decouple.config", "env", "env.str"}
 
 
 def snake_case(name: str) -> str:
@@ -67,6 +76,16 @@ def looks_like_key(value: str) -> bool:
     )
 
 
+def is_signing_key(name: str, value: str) -> bool:
+    return (
+        bool(SIGNING_NAME.search(name))
+        and not re.search(r"\s", value)
+        and not TEMPLATE.search(value)
+        # `CONF_SECRET_KEY = "secret_key"` names a setting. It is not the key itself.
+        and not name.endswith(snake_case(value))
+    )
+
+
 class HardcodedSecret(Rule):
     info = RuleInfo(
         id="SR003",
@@ -81,16 +100,20 @@ class HardcodedSecret(Rule):
     )
     node_types = (
         ast.Constant, ast.Assign, ast.AnnAssign, ast.keyword, ast.Dict, ast.Compare,
-        ast.FunctionDef, ast.AsyncFunctionDef,
+        ast.FunctionDef, ast.AsyncFunctionDef, ast.Call, ast.BoolOp,
     )  # fmt: skip
 
     def check(self, node: ast.AST, ctx: Context) -> None:
         if isinstance(node, ast.Constant):
             self._check_format(node, ctx)
             return
+        if isinstance(node, (ast.Call, ast.BoolOp)):
+            self._check_fallback(node, ctx)
+            return
         for name, value in self._named_values(node):
             if isinstance(value, ast.Constant) and isinstance(value.value, (str, bytes)):
-                self._check_named(name, value, ctx)
+                # `if key == "changeme"` is how an app refuses to start with that key.
+                self._check_named(name, value, ctx, is_compared=isinstance(node, ast.Compare))
 
     def _named_values(self, node: ast.AST) -> list[tuple[str | None, ast.expr | None]]:
         """Pairs of a name and the value given to it."""
@@ -123,7 +146,47 @@ class HardcodedSecret(Rule):
         name = dotted_name(node) if node is not None else None
         return name.rpartition(".")[2] if name else None
 
-    def _check_named(self, name: str | None, node: ast.Constant, ctx: Context) -> None:
+    def _check_fallback(self, node: ast.Call | ast.BoolOp, ctx: Context) -> None:
+        """`os.getenv("KEY", "value")` and `os.getenv("KEY") or "value"`."""
+        if isinstance(node, ast.Call):
+            read, fallback = node, argument(node, 1, "default")
+        elif isinstance(node.op, ast.Or):
+            read, fallback = node.values[0], node.values[-1]
+        else:
+            return
+        if not isinstance(read, ast.Call) or not isinstance(fallback, ast.Constant):
+            return
+        if (ctx.full_name(read.func) or dotted_name(read.func)) not in READS_ENVIRONMENT:
+            return
+        name, value = self._name(argument(read, 0, "key", "var")), fallback.value
+        if not name or not isinstance(value, str) or self._known_secret(value):
+            return
+
+        snake = snake_case(name)
+        if signs := is_signing_key(snake, value):
+            effect = "Anyone who can read the repository can then fake logins or other signed data."
+        elif looks_like_password(value) and (PASSWORD_NAME.search(snake) or KEY_NAME.search(snake)):
+            effect = "Anyone who can read the repository then knows it."
+        else:
+            return
+        ctx.report(
+            self,
+            fallback,
+            Severity.HIGH if signs or looks_like_key(value) else Severity.MEDIUM,
+            Confidence.LOW if ctx.is_test_file else Confidence.MEDIUM,
+            f"If the environment variable `{inline(name)}` is not set, the app silently uses this "
+            f"fixed value. {effect}",
+            secret=value if value not in name else None,
+            recommendation=(
+                "Remove the fixed value, so that the app stops with an error when the variable "
+                "is missing."
+            ),
+            example_fix=f'{name} = os.environ["{name}"]' if name.isidentifier() else None,
+        )
+
+    def _check_named(
+        self, name: str | None, node: ast.Constant, ctx: Context, *, is_compared: bool
+    ) -> None:
         if not name:
             return
         value = node.value.decode("latin-1") if isinstance(node.value, bytes) else node.value
@@ -132,6 +195,7 @@ class HardcodedSecret(Rule):
             found = looks_like_password(value) and snake_case(value) != snake
         else:
             found = bool(KEY_NAME.search(snake)) and looks_like_key(value)
+            found = found or (is_signing_key(snake, value) and not is_compared)
         # A value in a known format is reported once, by _check_format.
         if not found or self._known_secret(value):
             return
@@ -142,7 +206,7 @@ class HardcodedSecret(Rule):
             Confidence.LOW if ctx.is_test_file else Confidence.MEDIUM,
             f"`{inline(name)}` is set to a fixed value in the source code. "
             "Anyone who can read the repository can use it.",
-            secret=value,
+            secret=value if value not in name else None,
         )
 
     def _check_format(self, node: ast.Constant, ctx: Context) -> None:
@@ -153,13 +217,19 @@ class HardcodedSecret(Rule):
         if found is None:
             return
         kind, secret = found
+        # A key of another service works for anyone, no matter in which file it is.
+        is_service_key = kind in KNOWN_FORMATS and kind != "private key"
+        confidence = Confidence.HIGH
+        if ctx.is_test_file:
+            confidence = Confidence.MEDIUM if is_service_key else Confidence.LOW
         ctx.report(
             self,
             node,
             Severity.HIGH,
-            Confidence.LOW if ctx.is_test_file else Confidence.HIGH,
+            confidence,
             f"This string contains a {kind}. Anyone who can read the repository can use it.",
             secret=secret,
+            matters_in_tests=is_service_key,
         )
 
     @staticmethod

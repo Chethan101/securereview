@@ -65,6 +65,7 @@ class ScanOut(Output):
     high: int
     medium: int
     low: int
+    test_findings: int
     file_error_count: int
 
 
@@ -96,6 +97,7 @@ class FindingOut(Output):
     recommendation: str
     example_fix: str
     related_line: int | None
+    in_test_code: bool
 
 
 class FileErrorOut(Output):

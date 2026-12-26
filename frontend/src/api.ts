@@ -17,6 +17,8 @@ export type Scan = Counts & {
   finished_at: string | null
   files_scanned: number
   lines_scanned: number
+  /** In test code. These are not part of the counts by severity. */
+  test_findings: number
   file_error_count: number
 }
 
@@ -37,6 +39,7 @@ export type Finding = {
   recommendation: string
   example_fix: string
   related_line: number | null
+  in_test_code: boolean
 }
 
 export type ScanDetail = Scan & {
