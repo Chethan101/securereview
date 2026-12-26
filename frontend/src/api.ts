@@ -3,16 +3,9 @@
 export type Level = 'high' | 'medium' | 'low'
 export type Counts = Record<Level, number>
 
-export type Scan = Counts & {
-  id: string
-  project: { id: number; name: string }
-  source: 'paste' | 'upload' | 'github' | 'pull_request'
+/** What a scan found. Visitors without a login get this right away, and it is not stored. */
+export type Report = Counts & {
   label: string
-  pull_number: number | null
-  commit: string | null
-  status: 'queued' | 'running' | 'done' | 'failed'
-  error: string | null
-  created_at: string
   started_at: string | null
   finished_at: string | null
   files_scanned: number
@@ -20,6 +13,19 @@ export type Scan = Counts & {
   /** In test code. These are not part of the counts by severity. */
   test_findings: number
   file_error_count: number
+  findings: Finding[]
+  file_errors: { path: string; message: string }[]
+}
+
+export type Scan = Omit<Report, 'findings' | 'file_errors'> & {
+  id: string
+  project: { id: number; name: string }
+  source: 'paste' | 'upload' | 'github' | 'pull_request'
+  pull_number: number | null
+  commit: string | null
+  status: 'queued' | 'running' | 'done' | 'failed'
+  error: string | null
+  created_at: string
 }
 
 export type Finding = {
@@ -42,10 +48,7 @@ export type Finding = {
   in_test_code: boolean
 }
 
-export type ScanDetail = Scan & {
-  findings: Finding[]
-  file_errors: { path: string; message: string }[]
-}
+export type ScanDetail = Scan & Report
 
 export type Project = {
   id: number
@@ -92,17 +95,21 @@ const postJson = <T>(path: string, body: unknown) =>
     body: JSON.stringify(body),
   })
 
+const postFile = <T>(path: string, fields: Record<string, string | File>) => {
+  const body = new FormData()
+  for (const [name, value] of Object.entries(fields)) body.append(name, value)
+  return request<T>(path, { method: 'POST', body })
+}
+
 export const api = {
   getMe: () => request<Me>('/me'),
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
   scanCode: (code: string, project: string) => postJson<Scan>('/scans', { code, project }),
   scanRepository: (repository: string) => postJson<Scan>('/scans/github', { repository }),
-  scanFile: (file: File, project: string) => {
-    const body = new FormData()
-    body.append('file', file)
-    body.append('project', project)
-    return request<Scan>('/scans/upload', { method: 'POST', body })
-  },
+  scanFile: (file: File, project: string) => postFile<Scan>('/scans/upload', { file, project }),
+  guestScanCode: (code: string) => postJson<Report>('/guest-scans', { code }),
+  guestScanRepository: (repository: string) => postJson<Report>('/guest-scans/github', { repository }),
+  guestScanFile: (file: File) => postFile<Report>('/guest-scans/upload', { file }),
   getScan: (id: string) => request<ScanDetail>(`/scans/${id}`),
   listScans: (projectId: string) =>
     request<{ items: Scan[]; total: number }>(`/scans?project_id=${projectId}&limit=100`),

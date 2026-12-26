@@ -233,7 +233,7 @@ test('missing pages and scans are explained', async () => {
   expect(await screen.findByRole('heading', { name: 'This scan cannot be shown' })).toBeVisible()
 })
 
-test('visitors see an example report and can sign in', async () => {
+test('visitors can sign in and see an example report', async () => {
   replies['GET /api/me'] = { body: visitor }
   openPage('/?login=failed')
   expect(await screen.findByRole('link', { name: 'Sign in with GitHub' })).toHaveAttribute(
@@ -242,8 +242,50 @@ test('visitors see an example report and can sign in', async () => {
   )
   expect(screen.getByRole('alert')).toHaveTextContent('Signing in did not work')
   expect(screen.getByRole('heading', { name: /SQL injection/ })).toBeVisible()
-  expect(screen.queryByRole('button', { name: 'Scan code' })).toBeNull()
   expect(requests.map((r) => r.path)).toEqual(['GET /api/me'])
+})
+
+test('visitors can scan without a login and see the report once', async () => {
+  const { label, findings, file_errors, ...rest } = detail
+  replies['GET /api/me'] = { body: visitor }
+  replies['POST /api/guest-scans'] = { body: { ...rest, label, findings, file_errors } }
+  const user = openPage('/')
+  await user.type(await screen.findByLabelText('Python code'), 'x = 1')
+  expect(screen.queryByLabelText(/Project name/)).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Scan code' }))
+
+  const heading = await screen.findByRole('heading', { name: '2 problems found' })
+  expect(heading).toHaveFocus()
+  expect(window.location.pathname).toBe('/report')
+  expect(screen.getByRole('heading', { name: /SQL injection/ })).toBeVisible()
+  expect(screen.getByText(/disappears when you reload/)).toBeVisible()
+  expect(requests.map((r) => r.path)).toEqual(['GET /api/me', 'POST /api/guest-scans'])
+
+  await user.click(screen.getByRole('link', { name: 'New scan' }))
+  expect(await screen.findByRole('button', { name: 'Scan code' })).toBeVisible()
+})
+
+test('visitors can upload a file and scan a repository', async () => {
+  replies['GET /api/me'] = { body: visitor }
+  replies['POST /api/guest-scans/upload'] = { status: 422, body: { detail: 'Sign in to scan larger projects.' } }
+  replies['POST /api/guest-scans/github'] = { body: { ...detail, high: 0, medium: 0, findings: [] } }
+  const user = openPage('/')
+  await user.click(await screen.findByRole('radio', { name: 'Upload' }))
+  await user.upload(screen.getByLabelText(/A .py file/), new File(['x = 1'], 'tool.py'))
+  await user.click(screen.getByRole('button', { name: 'Scan file' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Sign in to scan larger projects.')
+
+  await user.click(screen.getByRole('radio', { name: 'GitHub' }))
+  await user.type(screen.getByLabelText('Public repository'), 'alice/shop')
+  await user.click(screen.getByRole('button', { name: 'Scan repository' }))
+  expect(await screen.findByRole('heading', { name: 'No problems found' })).toBeVisible()
+})
+
+test('a reloaded guest report explains where it went', async () => {
+  replies['GET /api/me'] = { body: visitor }
+  openPage('/report')
+  expect(await screen.findByRole('heading', { name: 'This report is gone' })).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Start a new scan' })).toHaveAttribute('href', '/')
 })
 
 test('signing out', async () => {

@@ -48,6 +48,10 @@ class Settings(BaseSettings):
     github_private_key: SecretStr = SecretStr("")
     github_webhook_secret: SecretStr = SecretStr("")
 
+    # Behind a proxy, the header in which it passes on the address of the visitor. It must be one
+    # that visitors cannot set themselves. Scans without a login are limited per address.
+    client_ip_header: str = ""
+
     max_upload_mb: int = 20
     frontend_dir: Path = Path(__file__).parents[2] / "frontend" / "dist"
 

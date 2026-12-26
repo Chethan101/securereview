@@ -66,12 +66,16 @@ def find_user(request: Request, session: SessionDep, settings: SettingsDep) -> U
     )
 
 
-def require_user(request: Request, user: Annotated[User | None, Depends(find_user)]) -> User:
-    # A page on another site can make the browser send requests here. Browsers mark those.
+def refuse_other_websites(request: Request) -> None:
+    """A page on another site can make the browser send requests here. Browsers mark those."""
     if request.headers.get("sec-fetch-site") in {"cross-site", "same-site"} and (
         request.method not in {"GET", "HEAD"}
     ):
         raise HTTPException(403, "This request came from another website.")
+
+
+def require_user(request: Request, user: Annotated[User | None, Depends(find_user)]) -> User:
+    refuse_other_websites(request)
     if user is None:
         raise HTTPException(401, "Sign in to continue.")
     return user

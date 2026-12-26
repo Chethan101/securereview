@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { BrowserRouter, Route, Routes } from 'react-router'
 import { ApiError } from './api.ts'
 import { Layout } from './components/Layout.tsx'
+import { GuestReportPage } from './pages/GuestReportPage.tsx'
 import { HomePage } from './pages/HomePage.tsx'
 import { NotFoundPage } from './pages/NotFoundPage.tsx'
 import { ProjectPage } from './pages/ProjectPage.tsx'
@@ -36,6 +37,7 @@ export function App() {
         <Routes>
           <Route element={<Layout />}>
             <Route index element={<HomePage />} />
+            <Route path="report" element={<GuestReportPage />} />
             <Route path="scans/:scanId" element={<ScanPage />} />
             <Route path="projects/:projectId" element={<ProjectPage />} />
             <Route path="*" element={<NotFoundPage />} />

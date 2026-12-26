@@ -48,7 +48,17 @@ class ProjectRef(Output):
     name: str
 
 
-class ScanOut(Output):
+class Summary(Output):
+    files_scanned: int
+    lines_scanned: int
+    high: int
+    medium: int
+    low: int
+    test_findings: int
+    file_error_count: int
+
+
+class ScanOut(Summary):
     id: UUID
     project: ProjectRef
     source: Source
@@ -60,13 +70,6 @@ class ScanOut(Output):
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
-    files_scanned: int
-    lines_scanned: int
-    high: int
-    medium: int
-    low: int
-    test_findings: int
-    file_error_count: int
 
 
 class UserOut(Output):
@@ -106,6 +109,16 @@ class FileErrorOut(Output):
 
 
 class ScanDetailOut(ScanOut):
+    file_errors: list[FileErrorOut]
+    findings: list[FindingOut]
+
+
+class GuestReportOut(Summary):
+    """A scan that is not stored, so it has no address and no project."""
+
+    label: str
+    started_at: datetime
+    finished_at: datetime
     file_errors: list[FileErrorOut]
     findings: list[FindingOut]
 

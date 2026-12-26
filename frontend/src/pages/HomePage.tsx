@@ -41,13 +41,19 @@ function Welcome() {
           Signing in did not work. Please try again.
         </p>
       )}
-      <a className="button primary" href={loginUrl('/')}>
-        Sign in with GitHub
-      </a>
-      <p className="quiet">
-        Then paste code, upload a project or scan a repository. You can also have every pull request
-        reviewed. SecureReview only learns your GitHub name, picture and account number.
-      </p>
+      <ScanForm guest />
+      <section className="card pull-requests">
+        <div>
+          <h2>Save reports and review pull requests</h2>
+          <p className="quiet">
+            Sign in to keep your reports and to get comments on every pull request. SecureReview only
+            learns your GitHub name, picture and account number.
+          </p>
+        </div>
+        <a className="button" href={loginUrl('/')}>
+          Sign in with GitHub
+        </a>
+      </section>
 
       <h2>Example report</h2>
       <p className="quiet">

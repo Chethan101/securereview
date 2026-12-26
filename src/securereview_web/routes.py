@@ -45,12 +45,7 @@ def scan_upload(
     project: Annotated[schemas.Name, Form()] = "",
 ):
     """Scan a Python file, or a zip archive of a project."""
-    name = PurePosixPath((file.filename or "").replace("\\", "/")).name
-    name = "".join(character for character in name if character.isprintable())
-    if not name.lower().endswith((".py", ".pyw", ".zip")):
-        raise HTTPException(422, "Choose a .py file or a .zip file.")
-    if len(name) > NAME_LENGTH:
-        raise HTTPException(422, f"The file name is longer than {NAME_LENGTH} characters.")
+    name = upload_name(file)
     check_waiting(session, user)
     return start_scan(
         session,
@@ -61,6 +56,16 @@ def scan_upload(
         label=name,
         content=file.file.read(),
     )
+
+
+def upload_name(file: UploadFile) -> str:
+    name = PurePosixPath((file.filename or "").replace("\\", "/")).name
+    name = "".join(character for character in name if character.isprintable())
+    if not name.lower().endswith((".py", ".pyw", ".zip")):
+        raise HTTPException(422, "Choose a .py file or a .zip file.")
+    if len(name) > NAME_LENGTH:
+        raise HTTPException(422, f"The file name is longer than {NAME_LENGTH} characters.")
+    return name
 
 
 @router.post("/scans/github", status_code=ACCEPTED, response_model=schemas.ScanOut)

@@ -1,4 +1,4 @@
-import type { Counts, Level, Scan } from './api.ts'
+import type { Counts, Level, Report, Scan } from './api.ts'
 
 export const LEVELS: Level[] = ['high', 'medium', 'low']
 export const LEVEL_NAMES: Record<Level, string> = { high: 'High', medium: 'Medium', low: 'Low' }
@@ -22,6 +22,11 @@ export function total(counts: Counts): number {
   return counts.high + counts.medium + counts.low
 }
 
+export function resultHeadline(scan: Counts & { test_findings: number }): string {
+  if (total(scan) === 0 && scan.test_findings > 0) return 'No problems found outside of test code'
+  return total(scan) === 0 ? 'No problems found' : `${plural(total(scan), 'problem')} found`
+}
+
 /** The label of these scans is owner/repository#number. */
 export function pullRequestUrl(scan: Scan): string {
   return `https://github.com/${scan.label.replace('#', '/pull/')}`
@@ -40,7 +45,7 @@ export function timeAgo(iso: string, now = Date.now()): string {
   return formatDate(iso)
 }
 
-export function scanDuration(scan: Scan): string {
+export function scanDuration(scan: Pick<Report, 'started_at' | 'finished_at'>): string {
   if (!scan.started_at || !scan.finished_at) return ''
   const ms = new Date(scan.finished_at).getTime() - new Date(scan.started_at).getTime()
   if (ms < 1000) return 'less than a second'

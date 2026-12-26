@@ -15,7 +15,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import auth, routes, webhooks
+from . import auth, guests, routes, webhooks
 from .config import Settings, explain
 from .database import connect
 from .github import GitHubApp, GitHubError
@@ -45,7 +45,8 @@ def create_app(settings: Settings | None = None, github: GitHubApp | None = None
     app.state.sessions = sessions
     app.state.github = github
     app.state.queue = queue
-    for module in (routes, auth, webhooks):
+    app.state.turnstile = guests.Turnstile()
+    for module in (routes, guests, auth, webhooks):
         app.include_router(module.router)
     app.add_exception_handler(RequestValidationError, invalid_input)
 

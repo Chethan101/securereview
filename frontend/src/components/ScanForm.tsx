@@ -3,6 +3,7 @@ import { type SubmitEvent, useState } from 'react'
 import { useNavigate } from 'react-router'
 import exampleCode from '../../../examples/vulnerable_app.py?raw'
 import { api } from '../api.ts'
+import { GUEST_REPORT } from '../me.ts'
 
 const TABS = [
   { id: 'paste', name: 'Paste code', button: 'Scan code' },
@@ -12,7 +13,8 @@ const TABS = [
 
 type Tab = (typeof TABS)[number]['id']
 
-export function ScanForm() {
+/** `guest` is for visitors who are not signed in. Their report is shown once and not saved. */
+export function ScanForm({ guest = false }: { guest?: boolean }) {
   const [tab, setTab] = useState<Tab>('paste')
   const [code, setCode] = useState('')
   const [file, setFile] = useState<File | null>(null)
@@ -22,16 +24,29 @@ export function ScanForm() {
   const queryClient = useQueryClient()
 
   const scan = useMutation({
-    mutationFn: () => {
-      if (tab === 'paste') return api.scanCode(code, project)
-      if (tab === 'upload') return api.scanFile(file!, project)
-      return api.scanRepository(repository)
-    },
-    onSuccess: (created) => {
+    mutationFn: async () => {
+      if (guest) {
+        queryClient.setQueryData(GUEST_REPORT, await sendAsGuest())
+        return '/report'
+      }
+      const created = await send()
       queryClient.invalidateQueries()
-      navigate(`/scans/${created.id}`)
+      return `/scans/${created.id}`
     },
+    onSuccess: (page) => navigate(page),
   })
+
+  function send() {
+    if (tab === 'paste') return api.scanCode(code, project)
+    if (tab === 'upload') return api.scanFile(file!, project)
+    return api.scanRepository(repository)
+  }
+
+  function sendAsGuest() {
+    if (tab === 'paste') return api.guestScanCode(code)
+    if (tab === 'upload') return api.guestScanFile(file!)
+    return api.guestScanRepository(repository)
+  }
 
   const isReady = { paste: code.trim() !== '', upload: file !== null, github: repository.trim() !== '' }
 
@@ -103,7 +118,7 @@ export function ScanForm() {
           />
         </div>
       )}
-      {tab !== 'github' && (
+      {tab !== 'github' && !guest && (
         <div className="field">
           <label htmlFor="project">
             Project name <span className="quiet">(optional, to compare scans over time)</span>
@@ -125,11 +140,12 @@ export function ScanForm() {
       )}
       <div className="form-bottom">
         <button type="submit" className="primary" disabled={!isReady[tab] || scan.isPending}>
-          {scan.isPending ? 'Sending…' : TABS.find(({ id }) => id === tab)!.button}
+          {scan.isPending ? (guest ? 'Scanning…' : 'Sending…') : TABS.find(({ id }) => id === tab)!.button}
         </button>
         <p className="quiet">
-          Your code is never run, and it is deleted after the scan. Only the lines with problems are
-          kept, with secrets hidden.
+          {guest
+            ? 'Your code is never run, and nothing is saved. The limit is 5 MB for each scan.'
+            : 'Your code is never run, and it is deleted after the scan. Only the lines with problems are kept, with secrets hidden.'}
         </p>
       </div>
     </form>

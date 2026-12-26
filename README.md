@@ -10,8 +10,8 @@ suggests a fix. Findings are mapped to the OWASP Top 10:2025.
 There are three ways to use it:
 
 - **Pull requests:** a GitHub App comments on risky lines that a pull request adds or changes.
-- **Web app:** paste code, upload a project or scan a public GitHub repository, and follow how the
-  results change over time.
+- **Web app:** paste code, upload a project or scan a public GitHub repository. This works without a
+  login. With one, reports are saved and show how the results change over time.
 - **Command line:** scan a folder, for example before a commit.
 
 ## What it finds
@@ -67,7 +67,8 @@ Set these in the environment or in a `.env` file (see `.env.example`):
 | `DATABASE_URL` | Use PostgreSQL, for example `postgresql://user:password@localhost/securereview` |
 | `REDIS_URL` | Hand scans to Celery workers, for example `redis://localhost:6379/0` |
 | `GITHUB_...` | The GitHub App, written by `securereview-web setup-github` |
-| `MAX_UPLOAD_MB` | The largest upload, 20 by default |
+| `MAX_UPLOAD_MB` | The largest upload, 20 by default. Without a login it is 5 |
+| `CLIENT_IP_HEADER` | Behind a proxy, the header with the address of the visitor (see below) |
 
 By default, scans run inside the web server. With `REDIS_URL` set, also start at least one worker
 (on Windows, add `--pool=solo`):
@@ -85,8 +86,9 @@ The site needs a host that runs a `Dockerfile`, and a PostgreSQL database. These
 2. On Neon, create a project and copy its connection string, with connection pooling turned off.
 3. On Render, create a web service from the repository. Choose the language Docker and the free
    plan, set the health check path to `/api/health`, and add the connection string as
-   `DATABASE_URL`. The first deployment does not finish, because the site refuses all visitors
-   until it has the GitHub settings. You can cancel it.
+   `DATABASE_URL`. Also set `CLIENT_IP_HEADER` to `CF-Connecting-IP`, so that the limit for scans
+   without a login counts each visitor and not all of them together. The first deployment does not
+   finish, because the site refuses all visitors until it has the GitHub settings. You can cancel it.
 4. On your computer, create the GitHub App with the address that Render shows:
 
    ```powershell
@@ -136,6 +138,9 @@ The web app, in `src/securereview_web` and `frontend`:
 3. The React page asks for the scan every second until it is finished.
 4. `sources.py` reads uploads and repositories. Archives are never unpacked to disk, and their size
    and number of files are limited.
+
+For visitors without a login, `guests.py` scans the code at once and answers with the report. Neither
+the code nor the report is stored. Smaller projects are allowed, and only a few scans each minute.
 
 A pull request takes this way:
 

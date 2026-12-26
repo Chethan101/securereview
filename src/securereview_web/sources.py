@@ -11,16 +11,23 @@ import stat
 import time
 import zipfile
 from collections.abc import Iterator
+from dataclasses import dataclass
 
 import httpx
 
 from securereview import is_scannable
 from securereview.engine import MAX_FILE_BYTES
 
-MAX_FILES = 5_000
-MAX_UNPACKED_BYTES = 100_000_000
-MAX_DOWNLOAD_BYTES = 100_000_000
-DOWNLOAD_SECONDS = 120
+
+@dataclass(frozen=True)
+class Limits:
+    files: int = 5_000
+    unpacked_bytes: int = 100_000_000
+    download_bytes: int = 100_000_000
+    download_seconds: int = 120
+
+
+LIMITS = Limits()
 
 REPOSITORY = re.compile(
     r"(?:(?:https?://)?(?:www\.)?github\.com/)?"
@@ -32,6 +39,10 @@ class SourceError(Exception):
     """The submitted code cannot be scanned. The message is shown to the person."""
 
 
+class TooLarge(SourceError):
+    pass
+
+
 def repository_name(text: str) -> str:
     """`owner/name` from a GitHub link or from the name itself."""
     match = REPOSITORY.fullmatch(text.strip())
@@ -40,7 +51,9 @@ def repository_name(text: str) -> str:
     return f"{match['owner']}/{match['name']}".lower()
 
 
-def read_zip(content: bytes, *, strip_root: bool = False) -> Iterator[tuple[str, bytes]]:
+def read_zip(
+    content: bytes, *, strip_root: bool = False, limits: Limits = LIMITS
+) -> Iterator[tuple[str, bytes]]:
     """The Python files in a zip archive, as pairs of a path and its content.
 
     `strip_root` drops the top folder, which GitHub names after the commit.
@@ -61,11 +74,11 @@ def read_zip(content: bytes, *, strip_root: bool = False) -> Iterator[tuple[str,
 
     if not files:
         raise SourceError("There are no Python files in it.")
-    if len(files) > MAX_FILES:
-        raise SourceError(f"It has {len(files):,} Python files. The limit is {MAX_FILES:,}.")
+    if len(files) > limits.files:
+        raise TooLarge(f"It has {len(files):,} Python files. The limit is {limits.files:,}.")
     # Files over the size limit are skipped by the scanner, so only their first part is read.
-    if sum(min(info.file_size, MAX_FILE_BYTES + 1) for _, info in files) > MAX_UNPACKED_BYTES:
-        raise SourceError(f"It has more than {MAX_UNPACKED_BYTES // 1_000_000} MB of Python code.")
+    if sum(min(info.file_size, MAX_FILE_BYTES + 1) for _, info in files) > limits.unpacked_bytes:
+        raise TooLarge(f"It has more than {limits.unpacked_bytes // 1_000_000} MB of Python code.")
 
     for path, info in files:
         try:
@@ -78,9 +91,9 @@ def read_zip(content: bytes, *, strip_root: bool = False) -> Iterator[tuple[str,
         yield path, data
 
 
-def download_repository(name: str) -> bytes:
+def download_repository(name: str, limits: Limits = LIMITS) -> bytes:
     """The default branch of a public GitHub repository, as a zip archive."""
-    deadline = time.monotonic() + DOWNLOAD_SECONDS
+    deadline = time.monotonic() + limits.download_seconds
     content = bytearray()
     try:
         with httpx.stream(
@@ -97,11 +110,11 @@ def download_repository(name: str) -> bytes:
                 )
             for chunk in response.iter_bytes():
                 content += chunk
-                if len(content) > MAX_DOWNLOAD_BYTES:
-                    limit = MAX_DOWNLOAD_BYTES // 1_000_000
-                    raise SourceError(f"The repository is larger than {limit} MB.")
+                if len(content) > limits.download_bytes:
+                    limit = limits.download_bytes // 1_000_000
+                    raise TooLarge(f"The repository is larger than {limit} MB.")
                 if time.monotonic() > deadline:
-                    raise SourceError("Downloading the repository took too long.")
+                    raise TooLarge("Downloading the repository took too long.")
     except httpx.HTTPError:
         raise SourceError("GitHub cannot be reached. Check the internet connection.") from None
     return bytes(content)

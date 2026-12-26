@@ -21,7 +21,7 @@ from securereview import ScanResult, Severity, scan_files
 from .github import GitHubApp
 from .models import Finding, Scan, Source, Status, Upload, User, now
 from .reviews import PullRequestReview
-from .sources import SourceError, download_repository, read_zip
+from .sources import SourceError, TooLarge, download_repository, read_zip
 
 logger = logging.getLogger(__name__)
 
@@ -119,11 +119,10 @@ def run_scan(
     try:
         review = _pull_request(sessions, scan_id, github)
         if review is not None:
-            result = review.publish(scan_files(_limited(review.files(), stopping)))
+            files = limited(review.files(), TIME_LIMIT, stopping)
+            result = review.publish(scan_files(files))
         else:
-            result = scan_files(_limited(_load_files(sessions, scan_id), stopping))
-            if result.files_scanned == 0:
-                raise SourceError(_nothing_scanned(result))
+            result = scan_project(_load_files(sessions, scan_id), TIME_LIMIT, stopping)
         _store(sessions, scan_id, result)
         return
     except Stopped:
@@ -189,15 +188,25 @@ def _load_files(sessions: sessionmaker[Session], scan_id: UUID) -> Iterable[tupl
     return [(label, content)]
 
 
-def _limited(
-    files: Iterable[tuple[str, bytes]], stopping: Event | None
+def scan_project(
+    files: Iterable[tuple[str, bytes]], seconds: int, stopping: Event | None = None
+) -> ScanResult:
+    result = scan_files(limited(files, seconds, stopping))
+    if result.files_scanned == 0:
+        raise SourceError(_nothing_scanned(result))
+    return result
+
+
+def limited(
+    files: Iterable[tuple[str, bytes]], seconds: int, stopping: Event | None = None
 ) -> Iterator[tuple[str, bytes]]:
-    deadline = time.monotonic() + TIME_LIMIT
+    deadline = time.monotonic() + seconds
     for file in files:
         if stopping is not None and stopping.is_set():
             raise Stopped
         if time.monotonic() > deadline:
-            raise SourceError(f"The scan took longer than {TIME_LIMIT // 60} minutes.")
+            limit = f"{seconds // 60} minutes" if seconds >= 120 else f"{seconds} seconds"
+            raise TooLarge(f"The scan took longer than {limit}.")
         yield file
 
 
@@ -211,12 +220,33 @@ def _nothing_scanned(result: ScanResult) -> str:
     )
 
 
-def _store(sessions: sessionmaker[Session], scan_id: UUID, result: ScanResult) -> None:
+def summary(result: ScanResult) -> dict[str, int]:
+    counts = Counter(finding.severity for finding in result.problems)
+    return {
+        "files_scanned": result.files_scanned,
+        "lines_scanned": result.lines_scanned,
+        "high": counts[Severity.HIGH],
+        "medium": counts[Severity.MEDIUM],
+        "low": counts[Severity.LOW],
+        "test_findings": len(result.test_findings),
+        "file_error_count": len(result.errors),
+    }
+
+
+def list_findings(result: ScanResult) -> list[dict]:
+    """The most severe first, and those in test code last."""
     findings = sorted(
         result.findings,
         key=lambda f: (f.in_test_code, -f.severity, -f.confidence, f.path, f.line, f.column),
     )
-    counts = Counter(finding.severity for finding in result.problems)
+    return [_storable(finding.to_dict()) for finding in findings[:MAX_STORED_FINDINGS]]
+
+
+def list_file_errors(result: ScanResult) -> list[dict]:
+    return [_storable(asdict(error)) for error in result.errors[:MAX_STORED_FILE_ERRORS]]
+
+
+def _store(sessions: sessionmaker[Session], scan_id: UUID, result: ScanResult) -> None:
     with sessions.begin() as session:
         scan = session.get(Scan, scan_id)
         if scan is None:
@@ -227,21 +257,11 @@ def _store(sessions: sessionmaker[Session], scan_id: UUID, result: ScanResult) -
         keep_details = not session.get_one(User, scan.project.owner_id).is_organization
         scan.status = Status.DONE
         scan.finished_at = now()
-        scan.files_scanned = result.files_scanned
-        scan.lines_scanned = result.lines_scanned
-        scan.high = counts[Severity.HIGH]
-        scan.medium = counts[Severity.MEDIUM]
-        scan.low = counts[Severity.LOW]
-        scan.test_findings = len(result.test_findings)
-        scan.file_error_count = len(result.errors)
+        for name, value in summary(result).items():
+            setattr(scan, name, value)
         if keep_details:
-            scan.file_errors = [
-                _storable(asdict(error)) for error in result.errors[:MAX_STORED_FILE_ERRORS]
-            ]
-            session.add_all(
-                Finding(scan_id=scan_id, **_storable(finding.to_dict()))
-                for finding in findings[:MAX_STORED_FINDINGS]
-            )
+            scan.file_errors = list_file_errors(result)
+            session.add_all(Finding(scan_id=scan_id, **data) for data in list_findings(result))
         _delete_upload(session, scan_id)
 
 

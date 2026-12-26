@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { Finding, Level, ScanDetail } from '../api.ts'
+import type { Finding, Level, Report } from '../api.ts'
 import { LEVELS, LEVEL_NAMES, plural, total } from '../format.ts'
 import { FindingCard } from './FindingCard.tsx'
 import { SeverityIcon } from './Severity.tsx'
@@ -7,7 +7,7 @@ import { SeverityIcon } from './Severity.tsx'
 const PAGE_SIZE = 50
 
 /** The problems that a scan found, by file and with filters. Leaves out those in test code. */
-export function Findings({ scan }: { scan: ScanDetail }) {
+export function Findings({ scan }: { scan: Report }) {
   const [level, setLevel] = useState<Level | 'all'>('all')
   const [rule, setRule] = useState('all')
 
@@ -65,7 +65,7 @@ export function Findings({ scan }: { scan: ScanDetail }) {
 }
 
 /** Folded, because these are usually harmless and would hide the problems that matter. */
-export function TestFindings({ scan }: { scan: ScanDetail }) {
+export function TestFindings({ scan }: { scan: Report }) {
   const findings = scan.findings.filter((finding) => finding.in_test_code)
   return (
     <details className="test-findings">

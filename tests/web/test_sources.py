@@ -6,7 +6,13 @@ import httpx
 import pytest
 
 from securereview_web import sources
-from securereview_web.sources import SourceError, download_repository, read_zip, repository_name
+from securereview_web.sources import (
+    Limits,
+    SourceError,
+    download_repository,
+    read_zip,
+    repository_name,
+)
 
 
 def make_zip(entries, compression=zipfile.ZIP_DEFLATED) -> bytes:
@@ -67,18 +73,16 @@ def test_only_the_start_of_a_huge_file_is_read():
     assert len(files["big.py"]) == 1_000_001
 
 
-def test_zip_bomb_is_refused(monkeypatch):
-    monkeypatch.setattr(sources, "MAX_UNPACKED_BYTES", 5_000_000)
+def test_zip_bomb_is_refused():
     content = make_zip([(f"{n}.py", "#" * 900_000) for n in range(10)])
     assert len(content) < 50_000
     with pytest.raises(SourceError, match="more than 5 MB"):
-        list(read_zip(content))
+        list(read_zip(content, limits=Limits(unpacked_bytes=5_000_000)))
 
 
-def test_too_many_files_are_refused(monkeypatch):
-    monkeypatch.setattr(sources, "MAX_FILES", 3)
+def test_too_many_files_are_refused():
     with pytest.raises(SourceError, match="4 Python files"):
-        list(read_zip(make_zip([(f"{n}.py", "") for n in range(4)])))
+        list(read_zip(make_zip([(f"{n}.py", "") for n in range(4)]), limits=Limits(files=3)))
 
 
 @pytest.mark.parametrize(
@@ -155,8 +159,7 @@ def test_download_without_internet(github):
         download_repository("owner/name")
 
 
-def test_large_repository_is_refused(github, monkeypatch):
-    monkeypatch.setattr(sources, "MAX_DOWNLOAD_BYTES", 1_000_000)
+def test_large_repository_is_refused(github):
     github(lambda request: httpx.Response(200, content=b"x" * 1_000_001))
     with pytest.raises(SourceError, match="larger than 1 MB"):
-        download_repository("owner/name")
+        download_repository("owner/name", Limits(download_bytes=1_000_000))

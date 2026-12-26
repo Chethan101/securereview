@@ -118,6 +118,7 @@ def test_a_new_name_on_github_keeps_the_account(sign_in, github_app):
 def test_every_endpoint_needs_a_login(github_app, visitor):
     public = {"/api/me", "/api/health", "/api/auth/login", "/api/auth/callback"}
     public.add("/api/github/webhook")  # has its own check
+    public |= {"/api/guest-scans", "/api/guest-scans/upload", "/api/guest-scans/github"}
     checked = 0
     for path, methods in github_app.openapi()["paths"].items():
         if path in public:
