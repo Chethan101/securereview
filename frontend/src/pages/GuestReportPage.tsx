@@ -4,7 +4,7 @@ import { Link } from 'react-router'
 import type { Report } from '../api.ts'
 import { Results } from '../components/Results.tsx'
 import { resultHeadline } from '../format.ts'
-import { GUEST_REPORT, loginUrl } from '../me.ts'
+import { GUEST_REPORT } from '../me.ts'
 
 export function GuestReportPage() {
   const { data } = useQuery<Report>({ queryKey: GUEST_REPORT, queryFn: skipToken })
@@ -27,7 +27,7 @@ export function GuestReportPage() {
         {data
           ? 'This report is not saved and disappears when you reload the page. '
           : 'Reports are not saved without a login. '}
-        <a href={loginUrl('/')}>Sign in</a> to keep reports.
+        <Link to="/sign-in">Sign in</Link> to keep reports.
       </p>
       {data ? <Results scan={data} /> : <Link to="/">Start a new scan</Link>}
     </>

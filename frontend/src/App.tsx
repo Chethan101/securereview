@@ -8,6 +8,7 @@ import { HomePage } from './pages/HomePage.tsx'
 import { NotFoundPage } from './pages/NotFoundPage.tsx'
 import { ProjectPage } from './pages/ProjectPage.tsx'
 import { ScanPage } from './pages/ScanPage.tsx'
+import { SignInPage } from './pages/SignInPage.tsx'
 
 function createQueryClient() {
   function checkLogin(error: Error) {
@@ -37,6 +38,7 @@ export function App() {
         <Routes>
           <Route element={<Layout />}>
             <Route index element={<HomePage />} />
+            <Route path="sign-in" element={<SignInPage />} />
             <Route path="report" element={<GuestReportPage />} />
             <Route path="scans/:scanId" element={<ScanPage />} />
             <Route path="projects/:projectId" element={<ProjectPage />} />

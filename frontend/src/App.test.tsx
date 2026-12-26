@@ -281,6 +281,20 @@ test('visitors can upload a file and scan a repository', async () => {
   expect(await screen.findByRole('heading', { name: 'No problems found' })).toBeVisible()
 })
 
+test('people learn where the login goes before they leave', async () => {
+  replies['GET /api/me'] = { body: visitor }
+  const user = openPage('/report')
+  const header = await screen.findByRole('navigation')
+  await user.click(await within(header).findByRole('link', { name: 'Sign in' }))
+  expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeVisible()
+  expect(screen.getByText(/only enter your password there, never on this site/)).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Sign in with GitHub' })).toHaveAttribute(
+    'href',
+    '/api/auth/login?next=%2Freport',
+  )
+  expect(screen.getByRole('contentinfo')).toHaveTextContent('not part of GitHub')
+})
+
 test('a reloaded guest report explains where it went', async () => {
   replies['GET /api/me'] = { body: visitor }
   openPage('/report')

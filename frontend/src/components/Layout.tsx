@@ -23,6 +23,15 @@ export function Layout() {
       <main className="page-width">
         <Outlet />
       </main>
+      <footer className="site-footer">
+        <div className="page-width">
+          <p>
+            An independent student project by <a href="https://github.com/Chethan101">Chethan V</a>. It is
+            not part of GitHub.
+          </p>
+          <a href="https://github.com/Chethan101/securereview">Source code</a>
+        </div>
+      </footer>
     </>
   )
 }

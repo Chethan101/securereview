@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useLocation, useNavigate } from 'react-router'
+import { Link, useLocation, useNavigate } from 'react-router'
 import { api } from '../api.ts'
-import { loginUrl, useMe } from '../me.ts'
+import { useMe } from '../me.ts'
 
 /** The right end of the header: who is signed in. Empty on a site without login. */
 export function Account() {
@@ -20,7 +20,10 @@ export function Account() {
   })
 
   if (!data?.login_required) return null
-  if (!data.user) return <a href={loginUrl(pathname)}>Sign in</a>
+  if (!data.user) {
+    if (pathname === '/sign-in') return null
+    return <Link to={`/sign-in?next=${encodeURIComponent(pathname)}`}>Sign in</Link>
+  }
   return (
     <>
       <span className="account">

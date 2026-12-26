@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router'
 import { api, type ScanDetail } from '../api.ts'
 import { Findings } from '../components/Findings.tsx'
 import { ScanForm } from '../components/ScanForm.tsx'
+import { SignInFacts } from '../components/SignIn.tsx'
 import { SeverityCounts } from '../components/Severity.tsx'
 import exampleReport from '../example-report.json'
 import { timeAgo } from '../format.ts'
@@ -45,10 +46,7 @@ function Welcome() {
       <section className="card pull-requests">
         <div>
           <h2>Save reports and review pull requests</h2>
-          <p className="quiet">
-            Sign in to keep your reports and to get comments on every pull request. SecureReview only
-            learns your GitHub name, picture and account number.
-          </p>
+          <SignInFacts />
         </div>
         <a className="button" href={loginUrl('/')}>
           Sign in with GitHub
