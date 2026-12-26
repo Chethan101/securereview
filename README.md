@@ -3,6 +3,10 @@
 A security scanner for Python code. It finds vulnerable lines, explains why each one is a risk and
 suggests a fix. Findings are mapped to the OWASP Top 10:2025.
 
+- **Live site:** https://securereview-fdxe.onrender.com (free hosting, so the first visit can take a
+  minute)
+- **Example:** [a pull request that it reviewed](https://github.com/Chethan101/securereview-demo/pull/1)
+
 There are three ways to use it:
 
 - **Pull requests:** a GitHub App comments on risky lines that a pull request adds or changes.
@@ -81,7 +85,8 @@ The site needs a host that runs a `Dockerfile`, and a PostgreSQL database. These
 2. On Neon, create a project and copy its connection string, with connection pooling turned off.
 3. On Render, create a web service from the repository. Choose the language Docker and the free
    plan, set the health check path to `/api/health`, and add the connection string as
-   `DATABASE_URL`. The first start stops with a message that the GitHub settings are missing.
+   `DATABASE_URL`. The first deployment does not finish, because the site refuses all visitors
+   until it has the GitHub settings. You can cancel it.
 4. On your computer, create the GitHub App with the address that Render shows:
 
    ```powershell
