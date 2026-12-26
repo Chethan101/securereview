@@ -1,12 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
 import { Link, useParams } from 'react-router'
-import { api, type Finding, type Level, type ScanDetail } from '../api.ts'
-import { FindingCard } from '../components/FindingCard.tsx'
-import { SeverityIcon } from '../components/Severity.tsx'
-import { LEVELS, LEVEL_NAMES, plural, scanDuration, total } from '../format.ts'
-
-const PAGE_SIZE = 50
+import { api, type ScanDetail } from '../api.ts'
+import { Findings } from '../components/Findings.tsx'
+import { PageError } from '../components/PageError.tsx'
+import { plural, pullRequestUrl, scanDuration, total } from '../format.ts'
 
 export function ScanPage() {
   const scanId = useParams().scanId!
@@ -19,11 +16,9 @@ export function ScanPage() {
   if (scan.isPending) return <p className="quiet">Loading…</p>
   if (scan.isError) {
     return (
-      <>
-        <h1>This scan cannot be shown</h1>
-        <p className="error">{scan.error.message}</p>
+      <PageError title="This scan cannot be shown" error={scan.error}>
         <Link to="/">Start a new scan</Link>
-      </>
+      </PageError>
     )
   }
 
@@ -52,7 +47,13 @@ export function ScanPage() {
       {data.status === 'failed' && (
         <>
           <p className="error">{data.error}</p>
-          <Link to="/">Start a new scan</Link>
+          {data.source === 'pull_request' ? (
+            <p>
+              To try again, close and reopen <PullRequestLink scan={data} /> or push a commit.
+            </p>
+          ) : (
+            <Link to="/">Start a new scan</Link>
+          )}
         </>
       )}
       {data.status === 'done' && <Results scan={data} />}
@@ -67,16 +68,28 @@ function isActive(scan: ScanDetail): boolean {
 function headline(scan: ScanDetail): string {
   if (isActive(scan)) return `Scanning ${scan.label}…`
   if (scan.status === 'failed') return 'The scan failed'
-  return total(scan) === 0 ? 'No problems found' : `${plural(total(scan), 'problem')} found`
+  const result = total(scan) === 0 ? 'No problems found' : `${plural(total(scan), 'problem')} found`
+  return scan.source === 'pull_request' ? `${result} in the changed lines` : result
+}
+
+function PullRequestLink({ scan }: { scan: ScanDetail }) {
+  return <a href={pullRequestUrl(scan)}>pull request {scan.pull_number}</a>
 }
 
 function Results({ scan }: { scan: ScanDetail }) {
   return (
     <>
-      <p className="quiet">
-        Checked {plural(scan.files_scanned, 'file')} with {plural(scan.lines_scanned, 'line')} in{' '}
-        {scanDuration(scan)}.
-      </p>
+      {scan.source === 'pull_request' ? (
+        <p className="quiet">
+          Checked {plural(scan.files_scanned, 'Python file')} that <PullRequestLink scan={scan} /> changes,
+          at commit {scan.commit?.slice(0, 7)}.
+        </p>
+      ) : (
+        <p className="quiet">
+          Checked {plural(scan.files_scanned, 'file')} with {plural(scan.lines_scanned, 'line')} in{' '}
+          {scanDuration(scan)}.
+        </p>
+      )}
       {scan.file_error_count > 0 && <FileErrors scan={scan} />}
       {total(scan) === 0 ? (
         <p>
@@ -104,83 +117,4 @@ function FileErrors({ scan }: { scan: ScanDetail }) {
       </ul>
     </details>
   )
-}
-
-function Findings({ scan }: { scan: ScanDetail }) {
-  const [level, setLevel] = useState<Level | 'all'>('all')
-  const [rule, setRule] = useState('all')
-  const [limit, setLimit] = useState(PAGE_SIZE)
-
-  const rules = new Map(scan.findings.map((finding) => [finding.rule_id, finding.title]))
-  const matching = scan.findings.filter(
-    (finding) =>
-      (level === 'all' || finding.severity === level) && (rule === 'all' || finding.rule_id === rule),
-  )
-  const notStored = total(scan) - scan.findings.length
-
-  return (
-    <>
-      <div className="filters">
-        <fieldset className="segments">
-          <legend className="visually-hidden">Severity</legend>
-          {(['all', ...LEVELS.filter((level) => scan[level] > 0)] as const).map((option) => (
-            <label key={option}>
-              <input
-                type="radio"
-                name="severity"
-                checked={level === option}
-                onChange={() => setLevel(option)}
-              />
-              {option === 'all' ? (
-                'All'
-              ) : (
-                <>
-                  <SeverityIcon level={option} />
-                  {LEVEL_NAMES[option]} {scan[option]}
-                </>
-              )}
-            </label>
-          ))}
-        </fieldset>
-        {rules.size > 1 && (
-          <select aria-label="Kind of problem" value={rule} onChange={(e) => setRule(e.target.value)}>
-            <option value="all">All kinds</option>
-            {[...rules].map(([id, title]) => (
-              <option key={id} value={id}>
-                {title}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
-      {notStored > 0 && (
-        <p className="quiet">
-          Only the {scan.findings.length.toLocaleString('en')} most severe problems are listed.
-        </p>
-      )}
-      {matching.length === 0 && <p>No problems match both filters.</p>}
-      {groupByFile(matching.slice(0, limit)).map(([path, findings]) => (
-        <section key={path}>
-          <h2 className="file-name">{path}</h2>
-          {findings.map((finding) => (
-            <FindingCard key={finding.id} finding={finding} />
-          ))}
-        </section>
-      ))}
-      {matching.length > limit && (
-        <button type="button" onClick={() => setLimit(limit + PAGE_SIZE)}>
-          Show more ({matching.length - limit} left)
-        </button>
-      )}
-    </>
-  )
-}
-
-/** Keeps the order, so the file with the most severe problem comes first. */
-function groupByFile(findings: Finding[]): [string, Finding[]][] {
-  const files = new Map<string, Finding[]>()
-  for (const finding of findings) {
-    files.set(finding.path, [...(files.get(finding.path) ?? []), finding])
-  }
-  return [...files]
 }

@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from securereview import scan_source
 from securereview_web import jobs
 from securereview_web.app import create_app
 from securereview_web.models import Project, Scan, Source, Status, Upload, now
@@ -17,7 +18,7 @@ BAD = b"import os\nos.system('ls ' + path)\n"
 def add_scan(sessions):
     def add(**values):
         with sessions.begin() as session:
-            project = session.scalars(select(Project)).first() or Project(name="A")
+            project = session.scalars(select(Project)).first() or Project(name="A", owner_id=0)
             scan = Scan(project=project, source=Source.PASTE, label="a.py", **values)
             session.add(scan)
             session.flush()
@@ -86,6 +87,14 @@ def test_a_scan_is_only_done_once(sessions, add_scan, monkeypatch):
     jobs.run_scan(sessions, scan_id)
     jobs.run_scan(sessions, scan_id)
     assert len(calls) == 1
+
+
+def test_a_scan_that_was_done_twice_is_stored_once(sessions, add_scan):
+    scan_id = add_scan(status=Status.RUNNING)
+    for _ in range(2):
+        jobs._store(sessions, scan_id, scan_source(BAD.decode()))
+    with sessions() as session:
+        assert len(session.get(Scan, scan_id).findings) == 1
 
 
 def test_a_scan_left_behind_by_a_dead_worker_is_taken_over(sessions, add_scan, status_of):

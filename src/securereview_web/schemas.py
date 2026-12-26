@@ -53,6 +53,8 @@ class ScanOut(Output):
     project: ProjectRef
     source: Source
     label: str
+    pull_number: int | None
+    commit: str | None
     status: Status
     error: str | None
     created_at: datetime
@@ -64,6 +66,17 @@ class ScanOut(Output):
     medium: int
     low: int
     file_error_count: int
+
+
+class UserOut(Output):
+    login: str
+    avatar_url: str
+
+
+class MeOut(BaseModel):
+    user: UserOut | None
+    login_required: bool  # False if the site only runs on this computer
+    install_url: str | None  # where to add the GitHub App to a repository
 
 
 class FindingOut(Output):

@@ -42,8 +42,14 @@ COLLECTION_CALLS = {
 MUTATING_METHODS = {"append", "appendleft", "add", "extend", "insert", "update", "setdefault"}
 
 
-def label(node: ast.AST, limit: int = 60) -> str:
-    text = " ".join(ast.unparse(node).split())
+def label(node: ast.AST) -> str:
+    """A piece of code, short enough for a message."""
+    return inline(ast.unparse(node))
+
+
+def inline(text: str, limit: int = 60) -> str:
+    """Scanned text as one line. Messages put it between backticks, so it must not have any."""
+    text = " ".join(text.split()).replace("`", "'")
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 

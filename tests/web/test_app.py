@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from securereview_web.app import create_app
 from securereview_web.config import Settings
-from securereview_web.database import Base
+from securereview_web.database import Base, connect, migrate
 
 
 @pytest.fixture
@@ -55,7 +55,32 @@ def test_migrations_match_the_models(app, sessions):
 
 def test_settings_from_the_environment(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", "postgres://user:p%40ss@host/db")
-    monkeypatch.setenv("ALLOWED_HOSTS", "example.com, www.example.com")
+    monkeypatch.setenv("ALLOWED_HOSTS", "127.0.0.1, my-computer")
     settings = Settings(_env_file=None)
     assert settings.database_url == "postgresql+psycopg://user:p%40ss@host/db"
-    assert settings.allowed_hosts == ["example.com", "www.example.com"]
+    assert settings.allowed_hosts == ["127.0.0.1", "my-computer", "localhost"]
+
+
+def test_upgrading_keeps_existing_scans(tmp_path):
+    """Before the login existed, projects had no owner."""
+    url = f"sqlite:///{tmp_path / 'old.db'}"
+    migrate(url, "0001")
+    engine = connect(url).kw["bind"]
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "INSERT INTO projects (id, name, created_at) VALUES (5, 'Demo', '2026-12-01')"
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO scans (id, project_id, source, label, status, created_at, files_scanned, "
+            "lines_scanned, high, medium, low, file_error_count, file_errors) VALUES "
+            "('00000000000040008000000000000000', 5, 'paste', 'a.py', 'done', '2026-12-01', "
+            "1, 1, 0, 0, 0, 0, '[]')"
+        )
+    engine.dispose()
+
+    migrate(url)
+    app = create_app(Settings(_env_file=None, database_url=url))
+    with TestClient(app, base_url="http://localhost") as client:
+        [project] = client.get("/api/projects").json()
+        assert (project["id"], project["name"], project["scan_count"]) == (5, "Demo", 1)
+        assert client.get("/api/scans").json()["total"] == 1

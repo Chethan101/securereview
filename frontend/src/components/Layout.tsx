@@ -1,4 +1,5 @@
 import { Link, Outlet } from 'react-router'
+import { Account } from './Account.tsx'
 
 export function Layout() {
   return (
@@ -13,7 +14,10 @@ export function Layout() {
             </svg>
             SecureReview
           </Link>
-          <a href="/docs">API</a>
+          <nav>
+            <a href="/docs">API</a>
+            <Account />
+          </nav>
         </div>
       </header>
       <main className="page-width">

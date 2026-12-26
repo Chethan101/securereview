@@ -5,6 +5,7 @@ import math
 import re
 from collections import Counter
 
+from ..flow import inline
 from ..models import Confidence, RuleInfo, Severity
 from ..names import dotted_name
 from .base import Context, Rule
@@ -134,13 +135,12 @@ class HardcodedSecret(Rule):
         # A value in a known format is reported once, by _check_format.
         if not found or self._known_secret(value):
             return
-        shown_name = name if len(name) <= 60 else name[:60] + "..."
         ctx.report(
             self,
             node,
             Severity.HIGH,
             Confidence.LOW if ctx.is_test_file else Confidence.MEDIUM,
-            f"`{shown_name}` is set to a fixed value in the source code. "
+            f"`{inline(name)}` is set to a fixed value in the source code. "
             "Anyone who can read the repository can use it.",
             secret=value,
         )

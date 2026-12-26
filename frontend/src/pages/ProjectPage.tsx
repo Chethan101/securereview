@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router'
 import { api, type Scan } from '../api.ts'
+import { PageError } from '../components/PageError.tsx'
 import { TrendChart } from '../components/TrendChart.tsx'
 import { formatDate, plural } from '../format.ts'
 
@@ -41,18 +42,17 @@ export function ProjectPage() {
   const error = project.error ?? scans.error
   if (error) {
     return (
-      <>
-        <h1>This project cannot be shown</h1>
-        <p className="error">{error.message}</p>
+      <PageError title="This project cannot be shown" error={error}>
         <Link to="/">Go to all projects</Link>
-      </>
+      </PageError>
     )
   }
   if (!project.data || !scans.data) return <p className="quiet">Loading…</p>
 
   const { items, total } = scans.data
-  const finished = items.filter((scan) => scan.status === 'done')
-  const isRepository = items[0]?.source === 'github'
+  // Pull requests only cover a few lines, so they cannot be compared with whole scans.
+  const finished = items.filter((scan) => scan.status === 'done' && scan.source !== 'pull_request')
+  const isRepository = items.some((scan) => scan.source === 'github' || scan.source === 'pull_request')
   const { id, name } = project.data
 
   function confirmDelete() {
@@ -74,9 +74,9 @@ export function ProjectPage() {
             type="button"
             className="primary"
             disabled={rescan.isPending}
-            onClick={() => rescan.mutate(items[0].label)}
+            onClick={() => rescan.mutate(name)}
           >
-            Scan again
+            {finished.length > 0 ? 'Scan again' : 'Scan the whole repository'}
           </button>
         )}
       </div>
@@ -92,7 +92,9 @@ export function ProjectPage() {
         </div>
       ) : (
         <p className="quiet">
-          Scan this project again{!isRepository && ' under the same name'} to see how it changes.
+          {isRepository
+            ? 'After two scans of the whole repository, a chart shows how it changes.'
+            : 'Scan this project again under the same name to see how it changes.'}
         </p>
       )}
 

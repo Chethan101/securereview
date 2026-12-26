@@ -138,6 +138,7 @@ code {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 1.25rem;
   min-height: 3.5rem;
 }
 
@@ -147,6 +148,29 @@ code {
   gap: 0.5rem;
   font-weight: 650;
   text-decoration: none;
+}
+
+.site-header nav {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+}
+
+.account {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 550;
+}
+
+.account-name {
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.account img {
+  border-radius: 50%;
 }
 
 .breadcrumb {
@@ -184,6 +208,7 @@ textarea {
 }
 
 button,
+.button,
 select,
 input[type='text'],
 input[type='file'],
@@ -215,7 +240,17 @@ select,
   cursor: pointer;
 }
 
-button.primary {
+.button {
+  display: inline-block;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+p + .button {
+  margin-block: 1.5rem 0.75rem;
+}
+
+.primary {
   padding-inline: 1.1rem;
   border-color: var(--ink);
   background: var(--ink);
@@ -296,6 +331,18 @@ button.danger {
   display: grid;
   gap: 1.1rem;
   justify-items: start;
+}
+
+.pull-requests {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.pull-requests h2 {
+  margin: 0 0 0.25rem;
 }
 
 .field {
@@ -717,6 +764,14 @@ td.name {
 }
 
 @media (max-width: 36rem) {
+  .site-header nav {
+    gap: 1rem;
+  }
+
+  .account-name {
+    max-width: 5rem;
+  }
+
   .form-bottom {
     flex-direction: column;
     align-items: flex-start;
@@ -729,5 +784,11 @@ td.name {
   .line-number {
     width: 2.75rem;
     padding-right: 0.75rem;
+  }
+}
+
+@media (max-width: 23rem) {
+  .account:has(img) .account-name {
+    display: none;
   }
 }

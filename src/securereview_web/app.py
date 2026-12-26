@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from threading import Thread
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -13,28 +15,38 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from .config import Settings
+from . import auth, routes, webhooks
+from .config import Settings, explain
 from .database import connect
+from .github import GitHubApp, GitHubError
 from .jobs import CeleryQueue, LocalQueue
-from .routes import router
+
+logger = logging.getLogger(__name__)
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, github: GitHubApp | None = None) -> FastAPI:
     settings = settings or Settings()
     sessions = connect(settings.database_url)
-    queue = CeleryQueue(sessions) if settings.redis_url else LocalQueue(sessions)
+    if settings.github_enabled:
+        github = github or GitHubApp(settings)
+    queue = CeleryQueue(sessions) if settings.redis_url else LocalQueue(sessions, github)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         queue.start()
+        if github:
+            Thread(target=_resend_missed_events, args=(github,), daemon=True).start()
         yield
         queue.stop()
         sessions.kw["bind"].dispose()
 
     app = FastAPI(title="SecureReview", lifespan=lifespan)
+    app.state.settings = settings
     app.state.sessions = sessions
+    app.state.github = github
     app.state.queue = queue
-    app.include_router(router)
+    for module in (routes, auth, webhooks):
+        app.include_router(module.router)
     app.add_exception_handler(RequestValidationError, invalid_input)
 
     @app.api_route("/api/{path:path}", methods=["GET", "POST", "DELETE"], include_in_schema=False)
@@ -58,17 +70,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
+def _resend_missed_events(github: GitHubApp) -> None:
+    try:
+        github.resend_missed_events()
+    except GitHubError as error:
+        logger.warning("Missed events could not be requested: %s", error)
+
+
 def invalid_input(_: Request, error: RequestValidationError) -> JSONResponse:
     """Explain what is wrong in one sentence.
 
     FastAPI's own answer repeats the input, which can be huge or impossible to encode.
     """
-    first = error.errors()[0]
-    if first["type"] == "value_error":  # raised by our own checks, so already a full sentence
-        message = str(first["ctx"]["error"])
-    else:
-        message = f"{first['loc'][-1]}: {first['msg']}"
-    return JSONResponse({"detail": message}, 422)
+    return JSONResponse({"detail": explain(error.errors()[0])}, 422)
 
 
 class Frontend(StaticFiles):
@@ -90,7 +104,8 @@ class Frontend(StaticFiles):
         else:
             response.headers["Cache-Control"] = "no-cache"
             response.headers["Content-Security-Policy"] = (
-                "default-src 'self'; img-src 'self' data:; object-src 'none'; "
+                "default-src 'self'; object-src 'none'; "
+                "img-src 'self' data: https://avatars.githubusercontent.com; "
                 "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
             )
         return response

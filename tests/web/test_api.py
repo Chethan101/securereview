@@ -1,4 +1,6 @@
 import io
+import json
+import os
 import zipfile
 from pathlib import Path
 
@@ -260,3 +262,16 @@ def test_health(client):
 
 def test_other_host_names_are_refused(client):
     assert client.get("/api/health", headers={"Host": "evil.example"}).status_code == 400
+
+
+def test_the_example_on_the_start_page_is_a_real_report(client):
+    """To update it after a change to the scanner, run this test with UPDATE_EXAMPLE=1."""
+    file = Path(__file__).parents[2] / "frontend" / "src" / "example-report.json"
+    scan = submit(client, VULNERABLE, filename="vulnerable_app.py", project="Example")
+    scan |= {"id": "example", "project": {"id": 0, "name": "Example"}}
+    scan |= dict.fromkeys(("created_at", "started_at", "finished_at"), "2026-01-01T00:00:00Z")
+    for number, finding in enumerate(scan["findings"]):
+        finding["id"] = number
+    if os.environ.get("UPDATE_EXAMPLE"):
+        file.write_text(json.dumps(scan, indent=2) + "\n", encoding="utf-8", newline="\n")
+    assert json.loads(file.read_text(encoding="utf-8")) == scan

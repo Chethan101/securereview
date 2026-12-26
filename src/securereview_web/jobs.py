@@ -18,7 +18,9 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from securereview import ScanResult, Severity, scan_files
 
-from .models import Finding, Scan, Source, Status, Upload, now
+from .github import GitHubApp
+from .models import Finding, Scan, Source, Status, Upload, User, now
+from .reviews import PullRequestReview
 from .sources import SourceError, download_repository, read_zip
 
 logger = logging.getLogger(__name__)
@@ -48,8 +50,9 @@ class LocalQueue:
     Only for a single web server process. With more than one, use CeleryQueue.
     """
 
-    def __init__(self, sessions: sessionmaker[Session]):
+    def __init__(self, sessions: sessionmaker[Session], github: GitHubApp | None = None):
         self._sessions = sessions
+        self._github = github
         self._stopping = Event()
         self._threads = ThreadPoolExecutor(max_workers=2, thread_name_prefix="scan")
 
@@ -63,7 +66,7 @@ class LocalQueue:
             self.submit(scan_id)
 
     def submit(self, scan_id: UUID) -> None:
-        self._threads.submit(run_scan, self._sessions, scan_id, self._stopping)
+        self._threads.submit(run_scan, self._sessions, scan_id, self._github, self._stopping)
 
     def stop(self) -> None:
         self._stopping.set()
@@ -103,22 +106,51 @@ def _unfinished(sessions: sessionmaker[Session]) -> list[UUID]:
         return list(session.scalars(query.order_by(Scan.created_at)))
 
 
-def run_scan(sessions: sessionmaker[Session], scan_id: UUID, stopping: Event | None = None) -> None:
+def run_scan(
+    sessions: sessionmaker[Session],
+    scan_id: UUID,
+    github: GitHubApp | None = None,
+    stopping: Event | None = None,
+) -> None:
     """Scan the submitted code and store the result, or the reason why it failed."""
     if not _claim(sessions, scan_id):
         return
+    review = None
     try:
-        result = scan_files(_limited(_load_files(sessions, scan_id), stopping))
-        if result.files_scanned == 0:
-            raise SourceError(_nothing_scanned(result))
+        review = _pull_request(sessions, scan_id, github)
+        if review is not None:
+            result = review.publish(scan_files(_limited(review.files(), stopping)))
+        else:
+            result = scan_files(_limited(_load_files(sessions, scan_id), stopping))
+            if result.files_scanned == 0:
+                raise SourceError(_nothing_scanned(result))
         _store(sessions, scan_id, result)
+        return
     except Stopped:
         logger.info("Scan %s was interrupted", scan_id)
+        return
     except SourceError as error:
-        fail_scan(sessions, scan_id, str(error))
+        reason = str(error)
     except Exception:
         logger.exception("Scan %s failed", scan_id)
-        fail_scan(sessions, scan_id, "Something went wrong during the scan. Please try again.")
+        reason = "Something went wrong during the scan. Please try again."
+    with sessions.begin() as session:
+        fail_scan(session, scan_id, reason)
+    if review is not None:
+        review.report_failure(reason)
+
+
+def _pull_request(
+    sessions: sessionmaker[Session], scan_id: UUID, github: GitHubApp | None
+) -> PullRequestReview | None:
+    with sessions() as session:
+        scan = session.get_one(Scan, scan_id)
+        if scan.source != Source.PULL_REQUEST:
+            return None
+        owner = session.get_one(User, scan.project.owner_id)
+    if github is None:
+        raise SourceError("This site is no longer connected to GitHub.")
+    return PullRequestReview(github, scan, link=not owner.is_organization)
 
 
 def _claim(sessions: sessionmaker[Session], scan_id: UUID) -> bool:
@@ -188,6 +220,10 @@ def _store(sessions: sessionmaker[Session], scan_id: UUID, result: ScanResult) -
         scan = session.get(Scan, scan_id)
         if scan is None:
             return  # deleted while it was running
+        if scan.status == Status.DONE:
+            return  # done twice: an update can start the new server before the old one stops
+        # Organizations cannot sign in, so nobody could see or delete what is stored for them.
+        keep_details = not session.get_one(User, scan.project.owner_id).is_organization
         scan.status = Status.DONE
         scan.finished_at = now()
         scan.files_scanned = result.files_scanned
@@ -196,24 +232,24 @@ def _store(sessions: sessionmaker[Session], scan_id: UUID, result: ScanResult) -
         scan.medium = counts[Severity.MEDIUM]
         scan.low = counts[Severity.LOW]
         scan.file_error_count = len(result.errors)
-        scan.file_errors = [
-            _storable(asdict(error)) for error in result.errors[:MAX_STORED_FILE_ERRORS]
-        ]
-        session.add_all(
-            Finding(scan_id=scan_id, **_storable(finding.to_dict()))
-            for finding in findings[:MAX_STORED_FINDINGS]
-        )
+        if keep_details:
+            scan.file_errors = [
+                _storable(asdict(error)) for error in result.errors[:MAX_STORED_FILE_ERRORS]
+            ]
+            session.add_all(
+                Finding(scan_id=scan_id, **_storable(finding.to_dict()))
+                for finding in findings[:MAX_STORED_FINDINGS]
+            )
         _delete_upload(session, scan_id)
 
 
-def fail_scan(sessions: sessionmaker[Session], scan_id: UUID, reason: str) -> None:
-    with sessions.begin() as session:
-        session.execute(
-            update(Scan)
-            .where(Scan.id == scan_id)
-            .values(status=Status.FAILED, finished_at=now(), error=_storable_text(reason))
-        )
-        _delete_upload(session, scan_id)
+def fail_scan(session: Session, scan_id: UUID, reason: str) -> None:
+    session.execute(
+        update(Scan)
+        .where(Scan.id == scan_id)
+        .values(status=Status.FAILED, finished_at=now(), error=_storable_text(reason))
+    )
+    _delete_upload(session, scan_id)
 
 
 def _delete_upload(session: Session, scan_id: UUID) -> None:

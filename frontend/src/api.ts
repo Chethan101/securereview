@@ -6,8 +6,10 @@ export type Counts = Record<Level, number>
 export type Scan = Counts & {
   id: string
   project: { id: number; name: string }
-  source: 'paste' | 'upload' | 'github'
+  source: 'paste' | 'upload' | 'github' | 'pull_request'
   label: string
+  pull_number: number | null
+  commit: string | null
   status: 'queued' | 'running' | 'done' | 'failed'
   error: string | null
   created_at: string
@@ -50,6 +52,12 @@ export type Project = {
   latest_scan: Scan | null
 }
 
+export type Me = {
+  user: { login: string; avatar_url: string } | null
+  login_required: boolean
+  install_url: string | null
+}
+
 export class ApiError extends Error {
   status: number
 
@@ -82,6 +90,8 @@ const postJson = <T>(path: string, body: unknown) =>
   })
 
 export const api = {
+  getMe: () => request<Me>('/me'),
+  logout: () => request<void>('/auth/logout', { method: 'POST' }),
   scanCode: (code: string, project: string) => postJson<Scan>('/scans', { code, project }),
   scanRepository: (repository: string) => postJson<Scan>('/scans/github', { repository }),
   scanFile: (file: File, project: string) => {

@@ -22,6 +22,11 @@ export function total(counts: Counts): number {
   return counts.high + counts.medium + counts.low
 }
 
+/** The label of these scans is owner/repository#number. */
+export function pullRequestUrl(scan: Scan): string {
+  return `https://github.com/${scan.label.replace('#', '/pull/')}`
+}
+
 export function formatDate(iso: string): string {
   return dates.format(new Date(iso))
 }

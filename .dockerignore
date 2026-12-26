@@ -1,0 +1,12 @@
+# Only what the Dockerfile copies, so that keys and databases never get into an image.
+*
+!pyproject.toml
+!README.md
+!src
+!examples
+!frontend
+**/node_modules
+**/dist
+**/__pycache__
+**/*.egg-info
+**/.env*

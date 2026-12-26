@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, test, vi } from 'vitest'
-import type { Finding, Scan, ScanDetail } from './api.ts'
+import type { Finding, Me, Scan, ScanDetail } from './api.ts'
 import { App } from './App.tsx'
 
 const scan: Scan = {
@@ -9,6 +9,8 @@ const scan: Scan = {
   project: { id: 1, name: 'Shop' },
   source: 'paste',
   label: 'app.py',
+  pull_number: null,
+  commit: null,
   status: 'done',
   error: null,
   created_at: '2026-12-26T10:00:00Z',
@@ -50,13 +52,21 @@ const detail: ScanDetail = {
   file_errors: [],
 }
 
+const local: Me = { user: { login: 'local', avatar_url: '' }, login_required: false, install_url: null }
+const online: Me = {
+  user: { login: 'alice', avatar_url: '' },
+  login_required: true,
+  install_url: 'https://github.com/apps/securereview/installations/new',
+}
+const visitor: Me = { ...online, user: null }
+
 type Reply = { status?: number; body?: unknown }
 let replies: Record<string, Reply | Reply[]>
 let requests: { path: string; body: unknown }[]
 
 beforeEach(() => {
   requests = []
-  replies = { 'GET /api/projects': { body: [] } }
+  replies = { 'GET /api/projects': { body: [] }, 'GET /api/me': { body: local } }
   vi.stubGlobal('fetch', async (path: string, options?: RequestInit) => {
     const key = `${options?.method ?? 'GET'} ${path}`
     requests.push({ path: key, body: options?.body })
@@ -81,7 +91,7 @@ test('scanning the example shows the result', async () => {
     { body: detail },
   ]
   const user = openPage('/')
-  const button = screen.getByRole('button', { name: 'Scan code' })
+  const button = await screen.findByRole('button', { name: 'Scan code' })
   expect(button).toBeDisabled()
 
   await user.click(screen.getByRole('button', { name: 'Load an example' }))
@@ -99,7 +109,7 @@ test('uploading a file', async () => {
   replies['POST /api/scans/upload'] = { status: 202, body: scan }
   replies['GET /api/scans/scan-1'] = { body: detail }
   const user = openPage('/')
-  await user.click(screen.getByRole('radio', { name: 'Upload' }))
+  await user.click(await screen.findByRole('radio', { name: 'Upload' }))
   await user.upload(screen.getByLabelText(/A .py file/), new File(['x = 1'], 'tool.py'))
   await user.click(screen.getByRole('button', { name: 'Scan file' }))
   await screen.findByRole('heading', { name: '2 problems found' })
@@ -110,7 +120,7 @@ test('uploading a file', async () => {
 test('a refused scan shows the reason and keeps the input', async () => {
   replies['POST /api/scans/github'] = { status: 422, body: { detail: 'Enter a repository like owner/name' } }
   const user = openPage('/')
-  await user.click(screen.getByRole('radio', { name: 'GitHub' }))
+  await user.click(await screen.findByRole('radio', { name: 'GitHub' }))
   await user.type(screen.getByLabelText('Public repository'), 'nonsense')
   await user.click(screen.getByRole('button', { name: 'Scan repository' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Enter a repository like owner/name')
@@ -193,4 +203,78 @@ test('a project shows its history and can be deleted', async () => {
 test('missing pages and scans are explained', async () => {
   openPage('/scans/unknown')
   expect(await screen.findByRole('heading', { name: 'This scan cannot be shown' })).toBeVisible()
+})
+
+test('visitors see an example report and can sign in', async () => {
+  replies['GET /api/me'] = { body: visitor }
+  openPage('/?login=failed')
+  expect(await screen.findByRole('link', { name: 'Sign in with GitHub' })).toHaveAttribute(
+    'href',
+    '/api/auth/login?next=%2F',
+  )
+  expect(screen.getByRole('alert')).toHaveTextContent('Signing in did not work')
+  expect(screen.getByRole('heading', { name: /SQL injection/ })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Scan code' })).toBeNull()
+  expect(requests.map((r) => r.path)).toEqual(['GET /api/me'])
+})
+
+test('signing out', async () => {
+  replies['GET /api/me'] = { body: online }
+  replies['POST /api/auth/logout'] = { status: 204 }
+  const user = openPage('/')
+  expect(await screen.findByText('alice')).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Choose repositories' })).toHaveAttribute('href', online.install_url)
+  await user.click(screen.getByRole('button', { name: 'Sign out' }))
+  expect(await screen.findByRole('link', { name: 'Sign in with GitHub' })).toBeVisible()
+  expect(screen.queryByText('alice')).toBeNull()
+})
+
+test('a site without login shows nothing about accounts', async () => {
+  openPage('/')
+  await screen.findByRole('button', { name: 'Scan code' })
+  expect(screen.queryByText('local')).toBeNull()
+  expect(screen.queryByText(/Sign/)).toBeNull()
+  expect(screen.queryByText('Review pull requests')).toBeNull()
+})
+
+test('a report opened from GitHub asks for the login and comes back', async () => {
+  replies['GET /api/me'] = { body: visitor }
+  replies['GET /api/scans/scan-1'] = { status: 401, body: { detail: 'Sign in to continue.' } }
+  openPage('/scans/scan-1')
+  expect(await screen.findByRole('link', { name: 'Sign in with GitHub' })).toHaveAttribute(
+    'href',
+    '/api/auth/login?next=%2Fscans%2Fscan-1',
+  )
+})
+
+test('when the login ends, the start page notices', async () => {
+  replies['GET /api/me'] = [{ body: online }, { body: visitor }]
+  replies['GET /api/projects'] = { status: 401, body: { detail: 'Sign in to continue.' } }
+  openPage('/')
+  expect(await screen.findByRole('link', { name: 'Sign in with GitHub' })).toBeVisible()
+})
+
+test('the result of a pull request', async () => {
+  const pull = { source: 'pull_request', label: 'alice/Shop#12', pull_number: 12, commit: 'abcdef1234' } as const
+  replies['GET /api/scans/scan-1'] = { body: { ...detail, ...pull } }
+  openPage('/scans/scan-1')
+  expect(await screen.findByRole('heading', { name: '2 problems found in the changed lines' })).toBeVisible()
+  expect(screen.getByText(/at commit abcdef1/)).toBeVisible()
+  expect(screen.getByRole('link', { name: 'pull request 12' })).toHaveAttribute(
+    'href',
+    'https://github.com/alice/Shop/pull/12',
+  )
+})
+
+test('the chart of a project leaves out pull requests', async () => {
+  const pull: Scan = { ...scan, id: 'pull', source: 'pull_request', label: 'alice/shop#12' }
+  const whole: Scan = { ...scan, id: 'whole', source: 'github', label: 'alice/shop' }
+  replies['GET /api/projects/1'] = { body: { id: 1, name: 'alice/shop', scan_count: 2, latest_scan: whole } }
+  replies['GET /api/scans?project_id=1&limit=100'] = { body: { items: [pull, whole], total: 2 } }
+  replies['POST /api/scans/github'] = { status: 202, body: whole }
+  const user = openPage('/projects/1')
+  expect(await screen.findByText(/After two scans of the whole repository/)).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Scan again' }))
+  const sent = requests.find((r) => r.path === 'POST /api/scans/github')!.body as string
+  expect(JSON.parse(sent)).toEqual({ repository: 'alice/shop' })
 })

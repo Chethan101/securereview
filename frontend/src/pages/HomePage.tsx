@@ -1,13 +1,23 @@
 import { useQuery } from '@tanstack/react-query'
-import { Link } from 'react-router'
-import { api } from '../api.ts'
+import { Link, useSearchParams } from 'react-router'
+import { api, type ScanDetail } from '../api.ts'
+import { Findings } from '../components/Findings.tsx'
 import { ScanForm } from '../components/ScanForm.tsx'
 import { SeverityCounts } from '../components/Severity.tsx'
+import exampleReport from '../example-report.json'
 import { timeAgo } from '../format.ts'
+import { loginUrl, useMe } from '../me.ts'
 
 export function HomePage() {
-  const projects = useQuery({ queryKey: ['projects'], queryFn: api.listProjects })
-
+  const me = useMe()
+  if (me.isPending) return <p className="quiet">Loading…</p>
+  if (me.isError) {
+    return (
+      <p className="error" role="alert">
+        {me.error.message}
+      </p>
+    )
+  }
   return (
     <>
       <title>SecureReview</title>
@@ -16,8 +26,64 @@ export function HomePage() {
         Checks for SQL injection, command injection, hardcoded secrets, weak cryptography and unsafe
         deserialization.
       </p>
-      <ScanForm />
+      {me.data.user ? <Dashboard installUrl={me.data.install_url} /> : <Welcome />}
+    </>
+  )
+}
 
+/** For visitors who are not signed in. */
+function Welcome() {
+  const loginFailed = useSearchParams()[0].get('login') === 'failed'
+  return (
+    <>
+      {loginFailed && (
+        <p className="error" role="alert">
+          Signing in did not work. Please try again.
+        </p>
+      )}
+      <a className="button primary" href={loginUrl('/')}>
+        Sign in with GitHub
+      </a>
+      <p className="quiet">
+        Then paste code, upload a project or scan a repository. You can also have every pull request
+        reviewed. SecureReview only learns your GitHub name, picture and account number.
+      </p>
+
+      <h2>Example report</h2>
+      <p className="quiet">
+        This is what a scan of a small web app finds. It was written with one mistake of each kind.
+      </p>
+      <Findings scan={exampleReport as unknown as ScanDetail} />
+    </>
+  )
+}
+
+function Dashboard({ installUrl }: { installUrl: string | null }) {
+  return (
+    <>
+      <ScanForm />
+      {installUrl && (
+        <section className="card pull-requests">
+          <div>
+            <h2>Review pull requests</h2>
+            <p className="quiet">
+              Add SecureReview to a repository. It comments on risky lines in every pull request.
+            </p>
+          </div>
+          <a className="button" href={installUrl}>
+            Choose repositories
+          </a>
+        </section>
+      )}
+      <Projects />
+    </>
+  )
+}
+
+function Projects() {
+  const projects = useQuery({ queryKey: ['projects'], queryFn: api.listProjects })
+  return (
+    <>
       <h2>Projects</h2>
       {projects.isPending && <p className="quiet">Loading…</p>}
       {projects.isError && (

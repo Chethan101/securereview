@@ -3,9 +3,12 @@
 A security scanner for Python code. It finds vulnerable lines, explains why each one is a risk and
 suggests a fix. Findings are mapped to the OWASP Top 10:2025.
 
-It has a command line tool and a web app, where you can paste code, upload a project or scan a
-public GitHub repository, and follow how the results change over time. A GitHub app that reviews
-pull requests is planned.
+There are three ways to use it:
+
+- **Pull requests:** a GitHub App comments on risky lines that a pull request adds or changes.
+- **Web app:** paste code, upload a project or scan a public GitHub repository, and follow how the
+  results change over time.
+- **Command line:** scan a folder, for example before a commit.
 
 ## What it finds
 
@@ -40,28 +43,57 @@ securereview-web
 
 Open http://localhost:8000. Results are kept in `securereview.db` in the current folder.
 
-There is no login yet, so anyone who can open the site can see and delete every scan. By default
-it only accepts connections from your own computer.
+Without further settings there is no login, and only your own computer can open the site.
 
 To work on the frontend, keep `securereview-web` running and start `npm run dev` in `frontend`.
 
-### PostgreSQL and Celery
+### Settings
 
-By default the app uses SQLite and runs scans inside the web server. For a real deployment, set
-these in the environment or in a `.env` file (see `.env.example`):
+Set these in the environment or in a `.env` file (see `.env.example`):
 
 | Setting | Purpose |
 |---|---|
+| `PUBLIC_URL` | The address of the site, `http://localhost:8000` by default |
 | `DATABASE_URL` | Use PostgreSQL, for example `postgresql://user:password@localhost/securereview` |
 | `REDIS_URL` | Hand scans to Celery workers, for example `redis://localhost:6379/0` |
-| `ALLOWED_HOSTS` | The host names of the site, separated by commas |
+| `GITHUB_...` | The GitHub App, written by `securereview-web setup-github` |
 | `MAX_UPLOAD_MB` | The largest upload, 20 by default |
 
-With `REDIS_URL` set, also start at least one worker (on Windows, add `--pool=solo`):
+By default, scans run inside the web server. With `REDIS_URL` set, also start at least one worker
+(on Windows, add `--pool=solo`):
 
 ```powershell
 celery -A securereview_web.worker worker
 ```
+
+## Put it online
+
+The site needs a host that runs a `Dockerfile`, and a PostgreSQL database. These steps use
+[Render](https://render.com) and [Neon](https://neon.com), which both have a free plan.
+
+1. Push this repository to GitHub.
+2. On Neon, create a project and copy its connection string, with connection pooling turned off.
+3. On Render, create a web service from the repository. Choose the language Docker and the free
+   plan, set the health check path to `/api/health`, and add the connection string as
+   `DATABASE_URL`. The first start stops with a message that the GitHub settings are missing.
+4. On your computer, create the GitHub App with the address that Render shows:
+
+   ```powershell
+   securereview-web setup-github --url https://your-site.onrender.com
+   ```
+
+5. In the environment settings on Render, import the file `.env.production` that this wrote, and
+   deploy again. Keep that file secret. Git ignores it.
+6. Open the site, sign in and press "Choose repositories".
+
+Render's free plan stops a site after 15 minutes without visitors, and starting it again takes
+about a minute. GitHub does not wait that long, so SecureReview asks for missed events when it
+starts.
+
+To try pull requests before the site is online, create a channel on [smee.io](https://smee.io),
+run `securereview-web setup-github --url http://localhost:8000 --webhook-url <channel>`, and
+forward the events with
+`npx smee-client --url <channel> --port 8000 --path /api/github/webhook`.
 
 ## Command line
 
@@ -94,6 +126,22 @@ The web app, in `src/securereview_web` and `frontend`:
 4. `sources.py` reads uploads and repositories. Archives are never unpacked to disk, and their size
    and number of files are limited.
 
+A pull request takes this way:
+
+1. GitHub sends an event to `webhooks.py`, which checks the signature and queues a scan.
+2. `reviews.py` gets the changed files and scans each of them completely, because a problem can
+   depend on lines further up. It then keeps only the problems that touch a changed line.
+3. It comments on those lines, unless it did so for an earlier commit, and sets a check: failed for
+   high severity, neutral for the rest.
+
+Security of the site itself:
+
+- `auth.py` signs people in with GitHub (OAuth with state and PKCE). The access token is used once
+  to ask who they are and is not stored. The database only has a hash of each session cookie.
+- Every query is limited to the owner's projects. Results of a pull request belong to the owner of
+  the repository, not to the person who opened it.
+- For each review, the app asks GitHub for a token that only works for that one repository.
+
 Tracking values is what separates these two, which look alike to a text search:
 
 ```python
@@ -111,6 +159,8 @@ route parameter.
 - Files are parsed with the Python version that runs the scanner, so newer syntax is reported as
   "not scanned".
 - It is a rule-based scanner. No machine learning is involved yet.
+- Only public repositories can be scanned as a whole. Pull requests also work in private ones.
+- For repositories of an organization, results are only shown on GitHub, not on the site.
 
 ## Tests
 
@@ -120,4 +170,6 @@ ruff check .
 cd frontend; npm test; npm run lint
 ```
 
-The web tests use SQLite. To run them on PostgreSQL, set `TEST_DATABASE_URL` to an empty database.
+The web tests use SQLite and a stand-in for GitHub (`tests/web/fake_github.py`). To run them on
+PostgreSQL, set `TEST_DATABASE_URL` to an empty database. The test with a real Celery worker needs
+`TEST_REDIS_URL`. On GitHub, `.github/workflows/tests.yml` runs all of them and builds the image.

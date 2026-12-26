@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from .config import Settings
 from .database import connect
+from .github import GitHubApp
 from .jobs import TIME_LIMIT, run_scan
 
 app = Celery("securereview", broker=Settings().redis_url or None)
@@ -35,6 +36,12 @@ def _sessions() -> sessionmaker[Session]:
     return connect(Settings().database_url)
 
 
+@cache
+def _github() -> GitHubApp | None:
+    settings = Settings()
+    return GitHubApp(settings) if settings.github_enabled else None
+
+
 @app.task(name="securereview.scan")
 def scan_task(scan_id: str) -> None:
-    run_scan(_sessions(), UUID(scan_id))
+    run_scan(_sessions(), UUID(scan_id), _github())

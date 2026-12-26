@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from uuid import UUID, uuid4
 
-from sqlalchemy import JSON, ForeignKey, LargeBinary, String, Text
+from sqlalchemy import JSON, BigInteger, ForeignKey, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base, UtcDateTime
@@ -29,15 +29,46 @@ class Source(StrEnum):
     PASTE = "paste"
     UPLOAD = "upload"
     GITHUB = "github"
+    PULL_REQUEST = "pull_request"
+
+
+LOCAL_USER_ID = 0
+
+
+class User(Base):
+    """A GitHub account. The id is GitHub's own, because an account can change its name.
+
+    Without GitHub login there is a single user with the id 0, who owns everything.
+    """
+
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    login: Mapped[str] = mapped_column(String(100))
+    avatar_url: Mapped[str] = mapped_column(String(500), default="")
+    is_organization: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=now)
+
+
+class Login(Base):
+    """A signed-in browser. The table only has a hash, so reading it does not give access."""
+
+    __tablename__ = "logins"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    expires_at: Mapped[datetime] = mapped_column(UtcDateTime)
 
 
 class Project(Base):
     """Groups the scans of one code base, so that they can be compared over time."""
 
     __tablename__ = "projects"
+    __table_args__ = (UniqueConstraint("owner_id", "name"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(NAME_LENGTH), unique=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(NAME_LENGTH))
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=now)
 
 
@@ -49,7 +80,8 @@ class Scan(Base):
         ForeignKey("projects.id", ondelete="CASCADE"), index=True
     )
     source: Mapped[str] = mapped_column(String(20))
-    label: Mapped[str] = mapped_column(String(NAME_LENGTH))  # a file name or owner/repository
+    # A file name, owner/repository or owner/repository#pull-request.
+    label: Mapped[str] = mapped_column(String(NAME_LENGTH))
     status: Mapped[str] = mapped_column(String(20), default=Status.QUEUED, index=True)
     error: Mapped[str | None] = mapped_column(Text)
 
@@ -66,6 +98,11 @@ class Scan(Base):
     # Files that were not scanned, or not completely. Only the first few are kept.
     file_error_count: Mapped[int] = mapped_column(default=0)
     file_errors: Mapped[list[dict[str, str]]] = mapped_column(JSON, default=list)
+
+    # Only for pull requests.
+    installation_id: Mapped[int | None] = mapped_column(BigInteger)  # gives access to GitHub
+    pull_number: Mapped[int | None]
+    commit: Mapped[str | None] = mapped_column(String(64))
 
     project: Mapped[Project] = relationship(lazy="joined")
     findings: Mapped[list[Finding]] = relationship(order_by="Finding.id", passive_deletes=True)
